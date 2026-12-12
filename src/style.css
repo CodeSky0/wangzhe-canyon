@@ -1,0 +1,425 @@
+:root {
+  --gold: #d9b268;
+  --gold-lt: #f4dfa8;
+  --ink: #070a10;
+  --panel: rgba(9, 14, 22, 0.82);
+  --panel-lt: rgba(20, 28, 40, 0.9);
+  --line: rgba(216, 178, 104, 0.28);
+  --blue: #46bcff;
+  --red: #ff6a4d;
+  --green: #3ddc84;
+  --txt: #e8eef7;
+  --txt-dim: #93a3b8;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0; padding: 0; width: 100%; height: 100%;
+  background: #05070b; color: var(--txt); overflow: hidden;
+  font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.hidden { display: none !important; }
+
+#app { position: relative; width: 100%; height: 100%; }
+
+/* ==================== 选将界面 ==================== */
+#select-screen {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  background: radial-gradient(circle at 50% 38%, #17253a 0%, #0a1018 45%, #05070b 100%);
+  overflow: hidden;
+  animation: fadeIn .5s ease both;
+}
+
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+.sel-bg {
+  position: absolute; inset: 0;
+  background-image:
+    radial-gradient(ellipse at 20% 10%, rgba(70, 188, 255, 0.16), transparent 55%),
+    radial-gradient(ellipse at 82% 12%, rgba(255, 106, 77, 0.14), transparent 55%),
+    repeating-linear-gradient(115deg, rgba(217, 178, 104, 0.05) 0px, rgba(217, 178, 104, 0.05) 1px, transparent 1px, transparent 46px);
+  pointer-events: none;
+}
+
+.sel-rays {
+  position: absolute; left: 50%; top: -30%; width: 140%; height: 150%;
+  transform: translateX(-50%);
+  background: conic-gradient(from 190deg at 50% 0%, transparent 0deg, rgba(217, 178, 104, .10) 12deg, transparent 26deg, transparent 60deg, rgba(70, 188, 255, .10) 74deg, transparent 90deg);
+  filter: blur(24px); pointer-events: none;
+  animation: raySpin 46s linear infinite;
+}
+
+@keyframes raySpin { to { transform: translateX(-50%) rotate(360deg); } }
+
+.sel-head {
+  position: relative; z-index: 2; text-align: center; padding: 26px 24px 6px;
+}
+
+.logo { display: flex; align-items: baseline; justify-content: center; gap: 16px; }
+
+.logo-cn {
+  font-family: "Songti SC", "STSong", "Noto Serif SC", serif;
+  font-size: 46px; font-weight: 700; letter-spacing: .22em;
+  background: linear-gradient(180deg, #fff6da 0%, #e6c884 45%, #a67c33 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 4px 18px rgba(216, 178, 104, .35));
+}
+
+.logo-en { font-size: 12px; letter-spacing: .5em; color: rgba(232, 238, 247, .42); }
+
+.sel-sub { margin-top: 10px; font-size: 13px; letter-spacing: .18em; color: var(--txt-dim); }
+
+.hero-grid {
+  position: relative; z-index: 2;
+  flex: 1; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 14px; padding: 18px 38px 8px; min-height: 0;
+}
+
+.hero-card {
+  position: relative; border-radius: 4px; overflow: hidden; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, .08);
+  background: #0d131c;
+  transition: transform .28s cubic-bezier(.2, .8, .3, 1), border-color .25s, box-shadow .3s;
+  min-height: 0;
+}
+
+.hero-card::after {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(5, 8, 12, 0) 38%, rgba(5, 8, 12, .55) 62%, rgba(5, 8, 12, .96) 100%);
+  pointer-events: none;
+}
+
+.hero-card img {
+  width: 100%; height: 100%; object-fit: cover; object-position: 50% 12%;
+  transition: transform .6s cubic-bezier(.2, .8, .3, 1), filter .3s;
+  filter: saturate(.92) brightness(.9);
+}
+
+.hero-card:hover img { transform: scale(1.06); filter: saturate(1.05) brightness(1.02); }
+.hero-card:hover { transform: translateY(-6px); border-color: rgba(217, 178, 104, .45); }
+.hero-card:hover::before {
+  content: ''; position: absolute; inset: 0;
+  box-shadow: inset 0 0 60px rgba(217, 178, 104, .22); pointer-events: none;
+}
+
+.hero-card.selected {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 1px var(--gold), 0 12px 40px rgba(216, 178, 104, .3), inset 0 0 60px rgba(216, 178, 104, .22);
+  transform: translateY(-10px);
+}
+.hero-card.selected img { filter: saturate(1.12) brightness(1.08); }
+
+.hc-meta { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; padding: 14px 14px 16px; }
+
+.hc-role {
+  display: inline-block; font-size: 10px; letter-spacing: .22em; color: var(--gold-lt);
+  border: 1px solid rgba(217, 178, 104, .5); padding: 2px 7px; border-radius: 2px;
+  background: rgba(10, 14, 20, .55); margin-bottom: 7px;
+}
+
+.hc-name {
+  font-family: "Songti SC", "STSong", serif; font-size: 26px; letter-spacing: .12em;
+  line-height: 1.1; text-shadow: 0 2px 12px rgba(0, 0, 0, .9);
+}
+.hc-title { font-size: 11px; color: rgba(232, 238, 247, .55); letter-spacing: .16em; margin-top: 4px; }
+
+.hc-tags { display: flex; gap: 6px; margin-top: 9px; }
+.hc-tags span {
+  font-size: 10px; color: #cfe2f5; background: rgba(70, 188, 255, .12);
+  border: 1px solid rgba(70, 188, 255, .25); padding: 1px 6px; border-radius: 2px;
+}
+
+.hc-corner {
+  position: absolute; top: 10px; right: 10px; width: 26px; height: 26px; z-index: 3;
+  border-top: 1px solid rgba(217, 178, 104, .55); border-right: 1px solid rgba(217, 178, 104, .55);
+  opacity: .5;
+}
+.hero-card.selected .hc-corner { opacity: 1; }
+
+.sel-foot {
+  position: relative; z-index: 3; display: flex; align-items: stretch; gap: 24px;
+  padding: 6px 38px 22px;
+}
+
+.hero-detail { flex: 1; min-height: 116px; display: flex; gap: 22px; align-items: center; }
+
+.detail-empty { color: rgba(147, 163, 184, .6); font-size: 13px; letter-spacing: .2em; }
+
+.detail-hero { flex: 0 0 250px; }
+.detail-hero h3 {
+  margin: 0; font-family: "Songti SC", serif; font-size: 22px; letter-spacing: .1em;
+  color: var(--gold-lt);
+}
+.detail-hero p { margin: 6px 0 0; font-size: 12px; color: var(--txt-dim); line-height: 1.6; }
+
+.detail-stats { display: grid; grid-template-columns: repeat(4, 78px); gap: 10px; }
+.dstat span { font-size: 10px; color: var(--txt-dim); letter-spacing: .1em; }
+.dstat .pips { display: flex; gap: 3px; margin-top: 5px; }
+.dstat .pips i {
+  width: 14px; height: 5px; background: rgba(255, 255, 255, .12); border-radius: 1px;
+}
+.dstat .pips i.on { background: linear-gradient(90deg, #e6c884, #b7893a); box-shadow: 0 0 8px rgba(216, 178, 104, .6); }
+
+.detail-skills { flex: 1; display: flex; gap: 10px; }
+.dskill {
+  flex: 1; border-left: 2px solid rgba(217, 178, 104, .4); padding-left: 10px; min-width: 0;
+}
+.dskill .k { font-size: 10px; color: var(--gold); letter-spacing: .1em; }
+.dskill .n { font-size: 13px; margin: 3px 0 4px; color: #eef4ff; }
+.dskill .d { font-size: 11px; color: var(--txt-dim); line-height: 1.45; }
+
+.sel-actions { display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 12px; }
+
+.team-preview { display: flex; gap: 10px; font-size: 11px; color: var(--txt-dim); }
+.team-preview b { color: #cfe2f5; font-weight: 500; }
+
+#start-btn {
+  position: relative; cursor: pointer; border: 1px solid rgba(217, 178, 104, .6);
+  background: linear-gradient(180deg, rgba(217, 178, 104, .28), rgba(120, 88, 34, .35));
+  color: var(--gold-lt); padding: 14px 44px; border-radius: 3px;
+  font-size: 17px; letter-spacing: .3em; font-family: "Songti SC", serif;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  transition: all .25s; overflow: hidden;
+}
+#start-btn i { font-style: normal; font-size: 9px; letter-spacing: .34em; color: rgba(244, 223, 168, .5); }
+#start-btn:disabled { opacity: .35; cursor: not-allowed; filter: grayscale(.6); }
+#start-btn:not(:disabled):hover {
+  background: linear-gradient(180deg, rgba(240, 208, 144, .45), rgba(150, 110, 44, .5));
+  box-shadow: 0 0 30px rgba(216, 178, 104, .35), inset 0 0 20px rgba(244, 223, 168, .18);
+  transform: translateY(-2px);
+}
+#start-btn:not(:disabled):active { transform: translateY(0) scale(.99); }
+
+/* ==================== 游戏界面 ==================== */
+#game-screen { position: absolute; inset: 0; background: #04070b; }
+
+#gl, #overlay { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#overlay { pointer-events: none; }
+
+#hud { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+
+#game-screen::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 2;
+  background:
+    radial-gradient(ellipse at 50% 46%, transparent 48%, rgba(4, 8, 14, .28) 100%),
+    linear-gradient(180deg, rgba(4, 8, 14, .22), transparent 16%, transparent 80%, rgba(4, 8, 14, .28));
+}
+
+.top-bar {
+  position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 18px;
+  background: linear-gradient(180deg, rgba(10, 16, 26, .92), rgba(10, 16, 26, .55));
+  border: 1px solid rgba(255, 255, 255, .08); border-bottom-color: rgba(217, 178, 104, .3);
+  padding: 7px 20px; border-radius: 3px; backdrop-filter: blur(8px);
+}
+
+.score { display: flex; align-items: center; gap: 9px; }
+.score b { font-size: 22px; font-family: "Songti SC", serif; letter-spacing: .04em; }
+.score.blue b { color: var(--blue); text-shadow: 0 0 16px rgba(70, 188, 255, .55); }
+.score.red b { color: var(--red); text-shadow: 0 0 16px rgba(255, 106, 77, .55); }
+.s-label { font-size: 10px; letter-spacing: .18em; color: var(--txt-dim); }
+.timer { font-size: 14px; letter-spacing: .14em; color: #dfe8f4; padding: 0 10px; border-left: 1px solid rgba(255,255,255,.12); border-right: 1px solid rgba(255,255,255,.12); }
+
+.player-card {
+  position: absolute; left: 18px; top: 16px; width: 300px;
+  display: flex; gap: 10px; padding: 10px;
+  background: linear-gradient(135deg, rgba(12, 20, 32, .92), rgba(9, 14, 22, .7));
+  border: 1px solid rgba(255, 255, 255, .08); border-left: 2px solid var(--gold);
+  border-radius: 3px; backdrop-filter: blur(6px);
+}
+
+.p-portrait {
+  width: 62px; height: 62px; border-radius: 50%; overflow: hidden; flex: 0 0 62px;
+  border: 1px solid rgba(217, 178, 104, .7); box-shadow: 0 0 18px rgba(216, 178, 104, .28);
+}
+.p-portrait img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 12%; }
+
+.p-info { flex: 1; min-width: 0; }
+.p-name-row { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
+#p-name { font-family: "Songti SC", serif; font-size: 16px; letter-spacing: .1em; }
+.p-role { font-size: 10px; color: var(--txt-dim); border: 1px solid rgba(255,255,255,.14); padding: 0 5px; border-radius: 2px; }
+.p-level {
+  margin-left: auto; width: 20px; height: 20px; border-radius: 50%;
+  display: grid; place-items: center; font-size: 11px; color: #10151d;
+  background: linear-gradient(180deg, #f4dfa8, #c19a4d); font-weight: 700;
+}
+
+.bar { position: relative; height: 13px; border-radius: 2px; background: rgba(255,255,255,.08); margin-bottom: 5px; overflow: hidden; }
+.bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; transition: width .12s linear; }
+.bar.hp i#p-hp-fill { background: linear-gradient(90deg, #1f8f4c, #4ce38a); box-shadow: 0 0 12px rgba(76, 227, 138, .35) inset; }
+.bar.hp i#p-shield-fill { background: linear-gradient(90deg, #7fd4ff, #d8f2ff); opacity: .75; width: 0; z-index: 2; }
+.bar.mp i#p-mp-fill { background: linear-gradient(90deg, #2b56b8, #4aa8ff); }
+.bar span {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  font-size: 9px; letter-spacing: .04em; color: rgba(255,255,255,.92); text-shadow: 0 1px 3px rgba(0,0,0,.8);
+}
+.p-xp { height: 3px; background: rgba(255,255,255,.08); border-radius: 2px; overflow: hidden; }
+.p-xp i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #d9b268, #f4dfa8); }
+
+.minimap-wrap {
+  position: absolute; right: 18px; top: 16px; width: 216px;
+  border: 1px solid rgba(255, 255, 255, .1); border-radius: 3px;
+  background: rgba(6, 10, 16, .72); padding: 6px; backdrop-filter: blur(6px);
+}
+.minimap-wrap canvas { width: 100%; height: auto; display: block; border-radius: 2px; }
+.mm-title { font-size: 9px; letter-spacing: .3em; color: rgba(147, 163, 184, .7); text-align: center; padding-top: 4px; }
+
+.audio-btn {
+  position: absolute; left: 8px; bottom: -26px; pointer-events: auto; cursor: pointer;
+  font-size: 9px; letter-spacing: .14em; color: rgba(232, 238, 247, .62);
+  background: rgba(8, 13, 20, .8); border: 1px solid rgba(255, 255, 255, .12);
+  padding: 3px 8px; border-radius: 2px;
+}
+.audio-btn:hover { color: #f4dfa8; border-color: rgba(217, 178, 104, .5); }
+
+.feed {
+  position: absolute; right: 20px; top: 250px; width: 250px;
+  display: flex; flex-direction: column; gap: 4px; align-items: flex-end;
+}
+.feed-item {
+  font-size: 11px; padding: 3px 9px; border-radius: 2px;
+  background: rgba(6, 10, 16, .68); border-right: 2px solid var(--gold);
+  color: #dfe8f4; animation: feedIn .3s ease both;
+}
+.feed-item.blue { border-color: var(--blue); }
+.feed-item.red { border-color: var(--red); }
+@keyframes feedIn { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+
+.objective {
+  position: absolute; left: 18px; top: 112px; width: 190px;
+  background: rgba(6, 10, 16, .62); border: 1px solid rgba(255, 255, 255, .07);
+  border-radius: 3px; padding: 8px 10px; font-size: 11px; color: var(--txt-dim);
+  backdrop-filter: blur(4px);
+}
+.obj-row { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+.obj-row b { margin-left: auto; color: #dbe6f4; font-weight: 500; }
+.dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+.dot.blue { background: var(--blue); box-shadow: 0 0 8px var(--blue); }
+.dot.red { background: var(--red); box-shadow: 0 0 8px var(--red); }
+
+.announce {
+  position: absolute; top: 22%; left: 50%; transform: translateX(-50%);
+  font-family: "Songti SC", serif; font-size: 22px; letter-spacing: .26em;
+  color: #fff3d2; text-shadow: 0 0 28px rgba(216, 178, 104, .7), 0 4px 18px rgba(0,0,0,.9);
+  opacity: 0; transition: opacity .35s; white-space: nowrap;
+}
+.announce.show { opacity: 1; }
+
+/* ---------- 技能栏 ---------- */
+.skill-bar {
+  position: absolute; bottom: 26px; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: flex-end; gap: 12px; pointer-events: auto;
+}
+
+.skill-btn {
+  position: relative; width: 68px; height: 68px; border-radius: 4px; cursor: pointer;
+  background: radial-gradient(circle at 50% 28%, rgba(48, 66, 92, .95), rgba(10, 16, 24, .95));
+  border: 1px solid rgba(217, 178, 104, .35);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, .55), inset 0 0 18px rgba(70, 188, 255, .1);
+  display: grid; place-items: center; overflow: hidden; transition: transform .1s, box-shadow .2s;
+}
+.skill-btn:hover { box-shadow: 0 6px 26px rgba(0,0,0,.6), inset 0 0 22px rgba(217,178,104,.25); }
+.skill-btn .glyph {
+  font-family: "Songti SC", serif; font-size: 30px; color: #f0e4c6;
+  text-shadow: 0 0 16px rgba(217, 178, 104, .55);
+}
+.skill-btn .key {
+  position: absolute; top: 3px; left: 5px; font-size: 10px; color: rgba(244, 223, 168, .8);
+  letter-spacing: .1em;
+}
+.skill-btn .cost { position: absolute; bottom: 3px; right: 5px; font-size: 9px; color: #7fc8ff; }
+.skill-btn.ult {
+  width: 82px; height: 82px; border-color: rgba(217, 178, 104, .8);
+  box-shadow: 0 0 26px rgba(216, 178, 104, .3), inset 0 0 26px rgba(216, 178, 104, .2);
+}
+.skill-btn.ult .glyph { font-size: 38px; }
+.skill-btn .cd {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  color: #fff; font-size: 20px; font-family: "Songti SC", serif;
+  background: conic-gradient(rgba(3, 8, 14, .82) 0deg, rgba(3, 8, 14, 0) 0deg);
+  pointer-events: none;
+}
+.skill-btn.ready.flash { animation: skillFlash .4s ease; }
+@keyframes skillFlash { 0% { box-shadow: 0 0 0 0 rgba(244, 223, 168, .8); } 100% { box-shadow: 0 0 0 22px rgba(244, 223, 168, 0); } }
+.skill-btn.no-mana .glyph { color: #6f7f95; }
+.skill-btn.no-mana { border-color: rgba(90, 120, 150, .35); }
+
+.attack-btn {
+  width: 58px; height: 58px; border-radius: 50%;
+  background: radial-gradient(circle at 50% 35%, rgba(90, 60, 30, .95), rgba(12, 18, 26, .95));
+  border: 1px solid rgba(217, 178, 104, .45); display: grid; place-items: center;
+  font-size: 11px; letter-spacing: .1em; color: #f0e4c6; margin-right: 6px; cursor: pointer;
+}
+.attack-btn b { display: block; font-size: 18px; font-family: "Songti SC", serif; }
+
+.hint {
+  position: absolute; left: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 3px;
+  font-size: 10px; color: rgba(147, 163, 184, .85); letter-spacing: .06em;
+}
+.hint b { color: var(--gold-lt); font-weight: 500; }
+
+.respawn {
+  position: absolute; bottom: 128px; left: 50%; transform: translateX(-50%);
+  font-size: 13px; letter-spacing: .2em; color: #ffd27a; text-shadow: 0 0 18px rgba(0,0,0,.9);
+  opacity: 0; transition: opacity .2s;
+}
+.respawn.show { opacity: 1; }
+
+/* ---------- 暂停 & 结算 ---------- */
+#pause-overlay, #result-overlay {
+  position: absolute; inset: 0; display: grid; place-items: center; z-index: 20;
+  background: rgba(3, 6, 10, .72); backdrop-filter: blur(6px);
+  animation: fadeIn .25s ease both;
+}
+
+.pause-card {
+  width: 460px; padding: 30px 34px; text-align: center;
+  background: linear-gradient(160deg, rgba(16, 24, 36, .96), rgba(8, 12, 18, .96));
+  border: 1px solid var(--line); border-top: 2px solid var(--gold); border-radius: 4px;
+}
+.pause-card h2 { margin: 0 0 6px; font-family: "Songti SC", serif; letter-spacing: .34em; font-weight: 500; font-size: 22px; color: var(--gold-lt); }
+.pause-card p { margin: 0 0 20px; font-size: 12px; color: var(--txt-dim); }
+.pause-keys { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; text-align: left; }
+.pause-keys div { display: flex; gap: 10px; font-size: 12px; color: var(--txt-dim); }
+.pause-keys b { color: var(--gold-lt); font-weight: 500; min-width: 62px; }
+.pause-tip { margin-top: 20px; font-size: 11px; color: rgba(147, 163, 184, .75); border-top: 1px solid rgba(255,255,255,.08); padding-top: 12px; }
+
+.result-card {
+  width: 520px; padding: 40px 40px 30px; text-align: center;
+  background: linear-gradient(160deg, rgba(18, 26, 38, .97), rgba(7, 10, 15, .98));
+  border: 1px solid var(--line); border-radius: 4px;
+  box-shadow: 0 30px 90px rgba(0, 0, 0, .8), inset 0 0 60px rgba(216, 178, 104, .06);
+}
+.result-title {
+  font-family: "Songti SC", serif; font-size: 58px; letter-spacing: .3em;
+  background: linear-gradient(180deg, #fff8e2, #e2c17c 50%, #a8802f);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 6px 26px rgba(216, 178, 104, .45));
+}
+.result-title.lose { background: linear-gradient(180deg, #ffd9d0, #d8695a 50%, #8e2b25); -webkit-background-clip: text; background-clip: text; filter: drop-shadow(0 6px 26px rgba(255, 106, 77, .35)); }
+.result-sub { font-size: 12px; letter-spacing: .24em; color: var(--txt-dim); margin: 8px 0 26px; }
+.result-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 28px; }
+.result-stats div { border: 1px solid rgba(255,255,255,.08); padding: 12px 6px; border-radius: 3px; background: rgba(255,255,255,.02); }
+.result-stats span { display: block; font-size: 10px; letter-spacing: .18em; color: var(--txt-dim); }
+.result-stats b { font-family: "Songti SC", serif; font-size: 24px; color: var(--gold-lt); }
+
+#again-btn {
+  cursor: pointer; padding: 12px 40px; font-size: 14px; letter-spacing: .26em;
+  color: var(--gold-lt); background: rgba(217, 178, 104, .12);
+  border: 1px solid rgba(217, 178, 104, .6); border-radius: 3px; transition: all .2s;
+}
+#again-btn:hover { background: rgba(217, 178, 104, .24); box-shadow: 0 0 26px rgba(216, 178, 104, .3); }
+
+/* 小屏适配 */
+@media (max-width: 1180px) {
+  .hero-grid { padding: 12px 20px 4px; gap: 10px; }
+  .logo-cn { font-size: 36px; }
+  .sel-foot { padding: 4px 20px 14px; gap: 14px; }
+  .detail-skills { display: none; }
+  .player-card { width: 250px; }
+  .minimap-wrap { width: 176px; }
+}

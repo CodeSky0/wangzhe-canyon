@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>王者峡谷 · 峡谷对决</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<div id="app">
+
+  <!-- ============ 选将界面 ============ -->
+  <section id="select-screen">
+    <div class="sel-bg"></div>
+    <div class="sel-rays"></div>
+    <header class="sel-head">
+      <div class="logo">
+        <span class="logo-cn">王者峡谷</span>
+        <span class="logo-en">HONOR&nbsp;ARENA</span>
+      </div>
+      <div class="sel-sub">5 位英雄 · 你 1 人 · 其余皆为 NPC · 三线中路对决</div>
+    </header>
+
+    <div class="hero-grid" id="hero-grid"></div>
+
+    <footer class="sel-foot">
+      <div class="hero-detail" id="hero-detail">
+        <div class="detail-empty">选择你的英雄</div>
+      </div>
+      <div class="sel-actions">
+        <div class="team-preview" id="team-preview"></div>
+        <button id="start-btn" disabled><span>进入战场</span><i>ENTER THE ARENA</i></button>
+      </div>
+    </footer>
+  </section>
+
+  <!-- ============ 游戏界面 ============ -->
+  <section id="game-screen" class="hidden">
+    <canvas id="gl"></canvas>
+    <canvas id="overlay"></canvas>
+
+    <div id="hud">
+      <div class="top-bar">
+        <div class="score blue"><span class="s-label">蓝方</span><b id="score-blue">0</b></div>
+        <div class="timer" id="timer">00:00</div>
+        <div class="score red"><b id="score-red">0</b><span class="s-label">红方</span></div>
+      </div>
+
+      <div class="player-card">
+        <div class="p-portrait"><img id="p-portrait" src="" alt="" /></div>
+        <div class="p-info">
+          <div class="p-name-row">
+            <span id="p-name">—</span>
+            <span class="p-role" id="p-role">—</span>
+            <span class="p-level" id="p-level">1</span>
+          </div>
+          <div class="bar hp"><i id="p-hp-fill"></i><i id="p-shield-fill"></i><span id="p-hp-text">0/0</span></div>
+          <div class="bar mp"><i id="p-mp-fill"></i><span id="p-mp-text">0/0</span></div>
+          <div class="p-xp"><i id="p-xp-fill"></i></div>
+        </div>
+      </div>
+
+      <div class="minimap-wrap">
+        <canvas id="minimap" width="300" height="190"></canvas>
+        <div class="mm-title">峡谷地图</div>
+        <button id="audio-btn" class="audio-btn">音效 开</button>
+      </div>
+
+      <div class="feed" id="feed"></div>
+
+      <div class="objective" id="objective">
+        <div class="obj-row"><span class="dot blue"></span>敌方防御塔 <b id="obj-blue">存活</b></div>
+        <div class="obj-row"><span class="dot red"></span>我方防御塔 <b id="obj-red">存活</b></div>
+      </div>
+
+      <div class="announce" id="announce"></div>
+
+      <div class="skill-bar" id="skill-bar"></div>
+
+      <div class="hint">
+        <span><b>WASD</b> 移动</span>
+        <span><b>鼠标</b> 瞄准</span>
+        <span><b>左键</b> 锁定目标</span>
+        <span><b>Q W E R</b> 技能</span>
+        <span><b>B</b> 回城</span>
+        <span><b>Esc</b> 暂停</span>
+      </div>
+
+      <div class="respawn" id="respawn"></div>
+    </div>
+
+    <div id="pause-overlay" class="hidden">
+      <div class="pause-card">
+        <h2>暂停</h2>
+        <p>按 <b>Esc</b> 继续战斗</p>
+        <div class="pause-keys">
+          <div><b>WASD</b><span>移动</span></div>
+          <div><b>鼠标左键</b><span>锁定敌人</span></div>
+          <div><b>Q / W / E</b><span>三个主动技能</span></div>
+          <div><b>R</b><span>终极技能</span></div>
+          <div><b>B</b><span>回城（4 秒引导）</span></div>
+          <div><b>空格</b><span>普攻最近敌人</span></div>
+        </div>
+        <div class="pause-tip">目标：摧毁红方水晶。先拆掉防御塔，水晶护盾才会消失。</div>
+      </div>
+    </div>
+
+    <div id="result-overlay" class="hidden">
+      <div class="result-card">
+        <div class="result-title" id="result-title">胜利</div>
+        <div class="result-sub" id="result-sub"></div>
+        <div class="result-stats" id="result-stats"></div>
+        <button id="again-btn">再来一局</button>
+      </div>
+    </div>
+  </section>
+
+</div>
+<script src="game.js"></script>
+</body>
+</html>
