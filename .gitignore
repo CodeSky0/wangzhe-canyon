@@ -1,6 +1,7 @@
 node_modules/
 dist/
 shots/
+.screenshots/
 .DS_Store
 *.log
 .trae-html-share-packages/

@@ -8,6 +8,7 @@ await build({
   minify: true,
   target: ['es2020'],
   outfile: 'dist/game.js',
+  loader: { '.jpg': 'dataurl', '.png': 'dataurl' },
   logLevel: 'info',
 });
 

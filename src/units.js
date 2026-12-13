@@ -1,646 +1,815 @@
 import * as THREE from 'three';
 import { S } from './state.js';
+import { HEROES, MAP, TEAM_COLOR, lanePathFor, towersFor } from './data.js';
+import { makeHeroModel, makeMinionModel, makeTowerModel, makeCrystalModel, makeMonsterModel, updateModelVisual } from './models.js';
+import { inBush } from './world.js';
 import {
-  TEAM_COLOR, XP_TABLE, MINION_TYPES, TOWER_STATS, CRYSTAL_STATS, TEAM_NAME,
-} from './data.js';
-import { buildHeroModel, buildMinionModel, buildTowerModel, buildCrystalModel } from './models.js';
-import * as FX from './fx.js';
+  spawnParticles, ringPulse, addSlash, addText, spawnLightPillar, fxExplosion, fxHit, fxLevelUp, groundCrack, addBeam,
+} from './fx.js';
 import { SFX } from './audio.js';
 
-const V = new THREE.Vector3();
+let uid = 1;
+const XP_NEED = [0, 180, 420, 700, 1020, 1380, 1780, 2220, 2700, 3220, 3780, 4380, 5020, 5700, 6420];
+const BOUND = 49.5;
 
-export class Unit {
-  constructor(kind, team, pos, opts = {}) {
-    this.id = Unit.nextId++;
-    this.kind = kind;
-    this.team = team;
-    this.pos = pos.clone();
-    this.yaw = team === 0 ? Math.PI / 2 : -Math.PI / 2;
-    this.radius = opts.radius || 0.6;
-    this.alive = true;
-    this.hp = 1; this.maxHp = 1;
-    this.mp = 0; this.maxMp = 0;
-    this.atk = 10; this.armor = 0; this.magicRes = 0;
-    this.range = 2; this.atkInterval = 1; this.atkTimer = 0;
-    this.speed = 5;
-    this.target = null; this.retarget = 0;
-    this.buffs = [];
-    this.shield = 0;
-    this.hitFlash = 0;
-    this.anim = { walk: 0, atk: 0, cast: 0 };
-    this.deadTimer = 0;
-    this.level = 1; this.xp = 0;
-    this.kills = 0; this.deaths = 0; this.assists = 0;
-    this.lastAttacker = null;
-    this.stealth = false;
-    this.protected = false;
-    this.isStructure = kind === 'tower' || kind === 'crystal';
-    this.model = null;
-  }
-  get distanceTo() { return 0; }
+export const yawTo = (from, to) => Math.atan2(to.x - from.x, to.z - from.z);
+export const dist2 = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+export const unitDistance = (a, b) => Math.hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z);
+
+function baseOf(team) {
+  const b = team === 0 ? MAP.blueBase : MAP.redBase;
+  return new THREE.Vector3(b.x, 0, b.z);
 }
-Unit.nextId = 1;
 
-export function unitDistance(a, b) {
-  return Math.hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z);
+function spawnSlot(team, i) {
+  const b = baseOf(team);
+  const facing = team === 0 ? -Math.PI / 4 : Math.PI * 3 / 4;
+  const a = facing + (i - 2) * 0.24;
+  const r = 8.4 + (i % 2) * 1.4;
+  return new THREE.Vector3(b.x + Math.cos(a) * r, 0, b.z + Math.sin(a) * r);
+}
+
+// ---------------- 生成 ----------------
+export function spawnHero(def, team, isPlayer, laneId) {
+  const model = makeHeroModel(def);
+  const idx = S.heroes.filter((h) => h.team === team).length;
+  const pos = spawnSlot(team, idx);
+  model.group.position.copy(pos);
+  model.group.rotation.y = team === 0 ? 0.6 : Math.PI + 0.6;
+  model.ring.material.color.setHex(isPlayer ? 0xffd27a : TEAM_COLOR[team]);
+  model.runeRing.material.color.setHex(isPlayer ? 0xffe6a8 : 0xffffff);
+  if (isPlayer) { model.ring.scale.setScalar(1.2); model.runeRing.scale.setScalar(1.2); }
+  S.scene.add(model.group);
+
+  const u = {
+    id: uid++, team, kind: 'hero', def, name: def.name, role: def.role,
+    pos, homePos: pos.clone(), model, lane: laneId,
+    radius: 1.0, height: 2.5, alive: true, level: 1, xp: 0,
+    maxHp: def.stats.hp, hp: def.stats.hp, maxMp: def.stats.mp, mp: def.stats.mp,
+    ad: def.stats.ad, armor: def.stats.armor, speed: def.stats.speed,
+    range: def.stats.range, atkSpeed: def.stats.atk,
+    atkTimer: 0, skillCds: [0, 0, 0, 0], buffs: [], shield: 0, shieldT: 0,
+    slowPct: 0, slowT: 0, stunT: 0, stealthT: 0,
+    anim: { t: Math.random() * 5, run: 0, atk: 0, cast: 0, dead: 0, hitT: 0, spawnT: 1 },
+    isPlayer: !!isPlayer, atBase: true, recallT: 0,
+    aiState: 'lane', aiTimer: 0, aiTarget: null, aiCastCd: 0, dest: null,
+    respawnT: 0, deadT: 0, kills: 0, deaths: 0, assists: 0,
+    path: null, pathIndex: 0, inBush: false, hidden: false, _moveSpeed: 0,
+    lastHitBy: null, lastHitT: 0, towerAggro: 0, castGlow: 0,
+    facing: 0,
+  };
+  model.group.scale.setScalar((model.baseScale || 1) * 0.15);
+  u.anim.spawnT = 0;
+  S.units.push(u);
+  S.heroes.push(u);
+  spawnLightPillar(pos, isPlayer ? 0xffe6a8 : TEAM_COLOR[team], 8, 0.9);
+  return u;
+}
+
+export function spawnMinion(team, laneId, type = 'melee', wave = 0) {
+  const path = lanePathFor(team, laneId);
+  const start = path[0];
+  const model = makeMinionModel(team, type);
+  const jitter = (Math.random() - 0.5) * 3.2;
+  const pos = new THREE.Vector3(start.x + jitter, 0, start.z + jitter);
+  model.group.position.copy(pos);
+  S.scene.add(model.group);
+  const hpBase = type === 'melee' ? 430 : type === 'ranged' ? 330 : 980;
+  const dmgBase = type === 'melee' ? 26 : type === 'ranged' ? 34 : 52;
+  const u = {
+    id: uid++, team, kind: 'minion', type, lane: laneId, pos, model,
+    radius: type === 'siege' ? 0.9 : 0.55, height: 1.7,
+    alive: true, hp: hpBase + wave * 48, maxHp: hpBase + wave * 48,
+    armor: type === 'siege' ? 26 : 8, ad: dmgBase + wave * 4.0,
+    speed: type === 'siege' ? 3.5 : 5.2, range: type === 'melee' ? 1.9 : type === 'siege' ? 7 : 6,
+    atkSpeed: type === 'siege' ? 1.5 : 1.1, atkTimer: Math.random() * 0.5,
+    buffs: [], shield: 0, shieldT: 0, slowPct: 0, slowT: 0, stunT: 0,
+    anim: { t: Math.random() * 9, run: 0, atk: 0, cast: 0, dead: 0, hitT: 0 },
+    path, pathIndex: 1, aiTarget: null, _moveSpeed: 0, deadT: 0,
+    inBush: false, hidden: false, lastHitBy: null,
+  };
+  S.units.push(u);
+  S.minions.push(u);
+  return u;
+}
+
+export function spawnTower(team, laneId, tier, x, z) {
+  const model = makeTowerModel(team, tier);
+  const pos = new THREE.Vector3(x, 0, z);
+  model.group.position.copy(pos);
+  S.scene.add(model.group);
+  const u = {
+    id: uid++, team, kind: 'tower', lane: laneId, tier, pos, model,
+    radius: 2.3, height: 9, alive: true,
+    hp: 2700, maxHp: 2700, armor: 36, ad: 190, range: 10.5, atkSpeed: 0.95,
+    atkTimer: 0, buffs: [], shield: 0, stunT: 0, anim: { t: Math.random() * 6, dead: 0 },
+    aiTarget: null, deadT: 0, _moveSpeed: 0,
+  };
+  S.units.push(u);
+  S.structures.push(u);
+  return u;
+}
+
+export function spawnCrystal(team) {
+  const model = makeCrystalModel(team);
+  const b = baseOf(team);
+  const pos = new THREE.Vector3(b.x, 0, b.z);
+  model.group.position.copy(pos);
+  S.scene.add(model.group);
+  const u = {
+    id: uid++, team, kind: 'crystal', pos, model,
+    radius: 3.4, height: 7, alive: true,
+    hp: 3600, maxHp: 3600, armor: 22, ad: 170, range: 8.5, atkSpeed: 0.9,
+    atkTimer: 0, buffs: [], shield: 0, stunT: 0, anim: { t: 0, dead: 0 },
+    aiTarget: null, deadT: 0, shielded: true, _moveSpeed: 0,
+  };
+  S.units.push(u);
+  S.structures.push(u);
+  return u;
+}
+
+export function spawnCamp(camp, count) {
+  camp.aliveCount = count;
+  camp.respawnT = 0;
+  for (let i = 0; i < count; i++) {
+    const model = makeMonsterModel(camp.kind);
+    const a = (i / Math.max(1, count)) * Math.PI * 2;
+    const pos = new THREE.Vector3(camp.x + Math.cos(a) * 1.8, 0, camp.z + Math.sin(a) * 1.8);
+    model.group.position.copy(pos);
+    S.scene.add(model.group);
+    const hp = camp.kind === 'golem' ? 1500 : camp.kind === 'boar' ? 1250 : 900;
+    const u = {
+      id: uid++, team: 2, kind: 'monster', campId: camp.id, pos, model,
+      radius: camp.kind === 'golem' ? 1.3 : 1.0, height: 2.4, alive: true,
+      hp, maxHp: hp, armor: 25, ad: 65, range: 3.2, atkSpeed: 0.8, atkTimer: 0,
+      speed: 4.6, buffs: [], shield: 0, stunT: 0, anim: { t: Math.random() * 6, dead: 0, run: 0, atk: 0 },
+      homePos: pos.clone(), aiTarget: null, deadT: 0, leash: 9, _moveSpeed: 0,
+      buff: camp.buff, camp,
+    };
+    S.units.push(u);
+    S.neutrals.push(u);
+  }
+}
+
+export function spawnBoss() {
+  if (S.bossSpawned) return null;
+  S.bossSpawned = true;
+  const model = makeMonsterModel('boss');
+  const pos = new THREE.Vector3(0, 0, 0);
+  model.group.position.copy(pos);
+  S.scene.add(model.group);
+  const u = {
+    id: uid++, team: 2, kind: 'boss', pos, model,
+    radius: 2.6, height: 6, alive: true,
+    hp: MAP.boss.hp, maxHp: MAP.boss.hp, armor: 40, ad: 130, range: 4.6,
+    atkSpeed: 0.7, atkTimer: 0, speed: 2.4, buffs: [], shield: 0, stunT: 0,
+    anim: { t: 0, dead: 0, run: 0, atk: 0 }, homePos: pos.clone(),
+    aiTarget: null, deadT: 0, leash: 14, _moveSpeed: 0, buff: 'boss', isBoss: true,
+  };
+  S.units.push(u);
+  S.neutrals.push(u);
+  S.boss = u;
+  S.hud.announce && S.hud.announce('河道之灵 · 暴君降临', 2400);
+  ringPulse(pos, { color: 0xffb060, radius: 12, duration: 1.6, opacity: 0.9 });
+  spawnParticles(pos, { count: 60, color: 0xffb060, speed: 12, lifeTime: 1.2, size: 0.7, yOff: 0.4, gravity: -4 });
+  return u;
+}
+
+// ---------------- Buff / 治疗 ----------------
+export function addBuff(u, buff) {
+  u.buffs = u.buffs.filter((b) => b.kind !== buff.kind);
+  u.buffs.push({ t: buff.t, kind: buff.kind, value: buff.value });
+  if (buff.kind === 'shield') {
+    u.shield = Math.max(u.shield, buff.value);
+    u.shieldT = Math.max(u.shieldT, buff.t);
+  }
 }
 
 export function isStunned(u) {
-  return u.buffs.some((b) => b.type === 'stun' && b.until > S.time);
+  return (u.stunT || 0) > 0;
 }
 
-export function buffValue(u, type) {
-  let v = 0;
-  for (const b of u.buffs) if (b.type === type && b.until > S.time) v += b.value;
-  return v;
+export function hasBuff(u, kind) {
+  return u.buffs.some((b) => b.kind === kind);
 }
 
 export function moveSpeedOf(u) {
-  const buff = buffValue(u, 'speed');
-  const slow = Math.min(0.85, buffValue(u, 'slow'));
-  return Math.max(1.6, u.speed * (1 + buff) * (1 - slow));
+  const haste = u.buffs.find((b) => b.kind === 'haste');
+  const slow = Math.min(0.75, u.slowPct || 0);
+  return (u.speed || 5) * (1 + (haste ? haste.value : 0)) * (1 - slow);
 }
 
-export function attackIntervalOf(u) {
-  const buff = buffValue(u, 'atkSpeed');
-  return u.atkInterval / (1 + buff);
+export function attackDamage(u) {
+  const b = u.buffs.find((x) => x.kind === 'atk');
+  return (u.ad || 0) * (1 + (b ? b.value : 0));
 }
 
-export function addBuff(u, type, value, duration, extra = {}) {
-  u.buffs.push({ type, value, until: S.time + duration, ...extra });
+export function healUnit(u, amount, source) {
+  if (!u.alive) return;
+  u.hp = Math.min(u.maxHp, u.hp + amount);
+  addText(u.pos, `+${Math.round(amount)}`, '#8fffc0', { yOff: 2.2, size: 0.95 });
+  spawnParticles(u.pos, { count: 8, color: 0x8fffc0, speed: 2.4, lifeTime: 0.8, size: 0.35, yOff: 0.8, gravity: 2 });
 }
 
-export function removeBuff(u, type) {
-  u.buffs = u.buffs.filter((b) => b.type !== type);
-  if (type === 'stealth') { u.stealth = false; if (u.model) setStealthVisual(u, false); }
-}
-
-export function setStealthVisual(u, on) {
-  if (!u.model) return;
-  u.model.group.traverse((o) => {
-    if (!o.material) return;
-    if (o.material.userData.baseOpacity === undefined) {
-      o.material.userData.baseOpacity = o.material.opacity !== undefined ? o.material.opacity : 1;
+// ---------------- 伤害 ----------------
+export function damage(target, amount, source, opts = {}) {
+  if (!target || !target.alive) return 0;
+  if (target.kind === 'crystal' && target.shielded) {
+    if (!opts.silent) addText(target.pos, '水晶护盾', '#bfe8ff', { yOff: 5.5, size: 1.1 });
+    ringPulse(target.pos, { color: 0xbfe8ff, radius: 6, duration: 0.4, opacity: 0.6 });
+    return 0;
+  }
+  const armor = target.armor || 0;
+  let dmg = amount * 100 / (100 + armor * 1.55);
+  if (target.shield > 0) {
+    const absorbed = Math.min(target.shield, dmg);
+    target.shield -= absorbed;
+    dmg -= absorbed;
+    ringPulse(target.pos, { color: 0xcfe8ff, radius: 2.2, duration: 0.3, opacity: 0.5, y: 1.2 });
+    if (dmg <= 0.5) return 0;
+  }
+  target.hp -= dmg;
+  if (target.kind === 'hero' || target.kind === 'boss' || target.kind === 'tower') {
+    target.anim && (target.anim.hitT = 0.22);
+    if (!opts.silent) {
+      const crit = dmg > 260;
+      addText(target.pos, `${Math.round(dmg)}`, crit ? '#ffd27a' : '#ffffff', {
+        yOff: target.kind === 'tower' ? 7.5 : 2.4, size: crit ? 1.15 : 0.9, life: 0.8,
+      });
+      fxHit(target.pos, source && source.isPlayer ? 0xffd27a : 0xff9a6a, crit);
     }
-    const base = o.material.userData.baseOpacity;
-    o.material.transparent = on ? true : base < 1;
-    o.material.opacity = on ? base * 0.28 : base;
-  });
+  }
+  if (source && source.kind === 'hero') {
+    target.lastHitBy = source;
+    target.lastHitT = 6;
+    if (target.kind === 'hero' && source.team !== target.team) {
+      // 塔下仇恨
+      for (const t of S.structures) {
+        if (t.kind === 'tower' && t.team === target.team && t.alive && unitDistance(t, target) < t.range) {
+          t.aiTarget = source; t.atkTimer = Math.min(t.atkTimer, 0.2);
+        }
+      }
+    }
+  }
+  if (target.hp <= 0) killUnit(target, source);
+  else if (!opts.silent) SFX.hit();
+  return dmg;
 }
 
-export function nearestEnemy(u, radius, filter) {
-  let best = null, bestD = radius;
+function awardXp(u, amount, source) {
+  if (!u || u.kind !== 'hero' || !u.alive) return;
+  u.xp += amount;
+  while (u.level < 15 && u.xp >= XP_NEED[u.level]) {
+    u.xp -= XP_NEED[u.level];
+    levelUp(u);
+  }
+}
+
+export function levelUp(u) {
+  u.level++;
+  const L = u.level - 1;
+  const def = u.def;
+  const oldMax = u.maxHp;
+  u.maxHp = Math.round(def.stats.hp + L * 190);
+  u.maxMp = Math.round(def.stats.mp + L * 30);
+  u.ad = Math.round(def.stats.ad + L * 9);
+  u.armor = Math.round(def.stats.armor + L * 3.2);
+  u.hp += u.maxHp - oldMax;
+  u.mp = Math.min(u.maxMp, u.mp + 80);
+  u.maxHp = u.maxHp; u.hp = Math.round(u.hp);
+  fxLevelUp(u.pos, u.isPlayer ? 0xffe6a8 : TEAM_COLOR[u.team]);
+  if (u.isPlayer) SFX.levelUp();
+}
+
+function spreadXp(pos, team, amount) {
+  for (const h of S.heroes) {
+    if (!h.alive || h.team !== team) continue;
+    const d = Math.hypot(h.pos.x - pos.x, h.pos.z - pos.z);
+    if (d < 15) awardXp(h, amount * (d < 8 ? 1 : 0.6), null);
+  }
+}
+
+function killUnit(target, source) {
+  if (!target.alive) return;
+  target.alive = false;
+  target.deadT = 0;
+  target.anim && (target.anim.dead = 0);
+  const pos = target.pos;
+
+  if (target.kind === 'hero') {
+    target.deaths++;
+    target.respawnT = 9 + target.level * 1.4;
+    S.kills[1 - target.team]++;
+    if (source && source.kind === 'hero') {
+      source.kills++;
+      awardXp(source, 220, source);
+      S.hud.addFeed && S.hud.addFeed(source, target);
+    }
+    spreadXp(pos, 1 - target.team, 260);
+    fxExplosion(pos, TEAM_COLOR[target.team], 4, 1.1);
+    ringPulse(pos, { color: 0xffffff, radius: 5, duration: 0.8, opacity: 0.6 });
+    SFX.death();
+    if (target.isPlayer) S.hud.onPlayerDeath && S.hud.onPlayerDeath();
+    if (target === S.player) S.shake = Math.max(S.shake, 0.6);
+  } else if (target.kind === 'minion') {
+    spreadXp(pos, 1 - target.team, 55);
+    spawnParticles(pos, { count: 10, color: TEAM_COLOR[target.team], speed: 3, lifeTime: 0.5, size: 0.4, yOff: 0.8, gravity: -5 });
+    if (source && source.kind === 'hero' && source.isPlayer) awardXp(source, 8);
+  } else if (target.kind === 'tower') {
+    S.towersDown[target.team]++;
+    S.hud.announce && S.hud.announce(`${target.team === 0 ? '蓝方' : '红方'} ${MAP.lanes.find((l) => l.id === target.lane)?.name || ''}防御塔被摧毁`, 2000);
+    fxExplosion(pos, TEAM_COLOR[target.team], 9, 2.2);
+    groundCrack(pos, 0xffc27a, 8, 3);
+    SFX.towerDown();
+    S.shake = Math.max(S.shake, 0.5);
+    spreadXp(pos, 1 - target.team, 320);
+    updateCrystalShields();
+    if (source && source.kind === 'hero' && source.isPlayer) addText(pos, '防御塔已摧毁', '#ffd27a', { yOff: 7, size: 1.2, life: 1.6 });
+  } else if (target.kind === 'crystal') {
+    fxExplosion(pos, TEAM_COLOR[target.team], 16, 3);
+    S.over = true;
+    S.hud.showResult && S.hud.showResult(target.team !== 0 ? 'victory' : 'defeat');
+    SFX[target.team !== 0 ? 'win' : 'lose']();
+    S.shake = 1.2;
+  } else if (target.kind === 'monster' || target.kind === 'boss') {
+    if (target.camp) {
+      target.camp.aliveCount = (target.camp.aliveCount || target.camp.count) - 1;
+      if (target.camp.aliveCount <= 0) target.camp.respawnT = 75;
+    }
+    spreadXp(pos, source && source.team === 0 ? 0 : 1, target.isBoss ? 420 : 150);
+    if (source && source.kind === 'hero') {
+      const buffMap = { atk: { kind: 'atk', value: 0.18, t: 70 }, shield: { kind: 'shield', value: 420, t: 70 }, haste: { kind: 'haste', value: 0.22, t: 70 } };
+      const b = buffMap[target.buff];
+      if (b) {
+        addBuff(source, b);
+        addText(source.pos, target.isBoss ? '暴君之力' : '野区祝福', '#ffd27a', { yOff: 3, size: 1.1, life: 1.4 });
+      }
+      if (target.isBoss) {
+        for (const h of S.heroes) if (h.team === source.team) addBuff(h, { kind: 'atk', value: 0.2, t: 90 });
+        S.hud.announce && S.hud.announce(`${source.team === 0 ? '蓝方' : '红方'}击杀暴君，全队获得强化`, 2600);
+        S.boss = null;
+      }
+    }
+    fxExplosion(pos, target.isBoss ? 0xffb060 : 0xffd27a, target.isBoss ? 10 : 3, 1.2);
+  }
+}
+
+export function updateCrystalShields() {
+  for (const team of [0, 1]) {
+    const cr = S.structures.find((s) => s.kind === 'crystal' && s.team === team);
+    if (!cr) continue;
+    let open = false;
+    for (const lane of MAP.lanes) {
+      const towers = towersFor(team, lane.id);
+      const down = towers.every((tw) => {
+        const inst = S.structures.find((s) => s.kind === 'tower' && s.team === team && s.lane === lane.id
+          && Math.abs(s.pos.x - tw.x) < 0.5 && Math.abs(s.pos.z - tw.z) < 0.5);
+        return inst && !inst.alive;
+      });
+      if (down) open = true;
+    }
+    const was = cr.shielded;
+    cr.shielded = !open;
+    if (was && !cr.shielded) {
+      S.hud.announce && S.hud.announce(`${team === 0 ? '蓝方' : '红方'}水晶护盾消失`, 2200);
+      ringPulse(cr.pos, { color: 0xbfe8ff, radius: 14, duration: 1.4, opacity: 0.8 });
+      addText(cr.pos, '护盾破碎', '#bfe8ff', { yOff: 7, size: 1.4, life: 2 });
+    }
+  }
+}
+
+// ---------------- 索敌 ----------------
+export function isHiddenFrom(u, viewer) {
+  if (!u.inBush || !u.alive) return false;
+  if (viewer && Math.hypot(viewer.pos.x - u.pos.x, viewer.pos.z - u.pos.z) < 3.6) return false;
+  return true;
+}
+
+export function nearestEnemy(u, range = 999, opts = {}) {
+  let best = null, bestD = range;
   for (const o of S.units) {
     if (!o.alive || o.team === u.team) continue;
-    if (o.stealth) continue;
-    if (filter && !filter(o)) continue;
+    if (o.team === 2 && !opts.neutral) continue;
+    if (u.team === 2 && o.team === 2) continue;
+    if (isHiddenFrom(o, u)) continue;
+    const d = unitDistance(u, o) - o.radius;
+    if (d < bestD) { bestD = d; best = o; }
+  }
+  return best;
+}
+
+export function nearestAlly(u, range = 999) {
+  let best = null, bestD = range;
+  for (const o of S.units) {
+    if (!o.alive || o.team !== u.team || o === u || o.kind !== 'hero') continue;
     const d = unitDistance(u, o);
     if (d < bestD) { bestD = d; best = o; }
   }
   return best;
 }
 
-export function enemiesInRadius(team, pos, radius, includeStructures = true) {
-  const out = [];
+export function enemiesInRadius(pos, team, radius) {
+  const list = [];
   for (const o of S.units) {
-    if (!o.alive || o.team === team) continue;
-    if (o.stealth) continue;
-    if (!includeStructures && o.isStructure) continue;
-    if (Math.hypot(o.pos.x - pos.x, o.pos.z - pos.z) - o.radius <= radius) out.push(o);
+    if (!o.alive || o.team === team || o.team === 2) continue;
+    if (Math.hypot(o.pos.x - pos.x, o.pos.z - pos.z) - o.radius <= radius) list.push(o);
   }
-  return out;
+  return list;
 }
 
-export function alliesInRadius(team, pos, radius, includeStructures = false) {
-  const out = [];
-  for (const o of S.units) {
-    if (!o.alive || o.team !== team) continue;
-    if (!includeStructures && o.isStructure) continue;
-    if (o.kind === 'minion' && !includeStructures) { /* minions count as allies */ }
-    if (Math.hypot(o.pos.x - pos.x, o.pos.z - pos.z) <= radius) out.push(o);
-  }
-  return out;
+export function faceTo(u, target) {
+  u.facing = yawTo(u.pos, target);
+  if (u.model) u.model.group.rotation.y = u.facing;
 }
 
-export function damageReductionOf(u) {
-  let dr = 0;
-  if (u.def && u.def.id === 'shanhe' && u.hp / u.maxHp < 0.55) dr += 0.16;
-  return dr;
+// ---------------- 普攻 ----------------
+function makeProjectileMesh(color, size, type) {
+  const g = new THREE.Group();
+  const core = new THREE.Mesh(new THREE.SphereGeometry(size, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  g.add(core);
+  const glow = new THREE.Mesh(new THREE.SphereGeometry(size * 2.4, 10, 8), new THREE.MeshBasicMaterial({
+    color, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false,
+  }));
+  g.add(glow);
+  if (type === 'arrow') {
+    const tail = new THREE.Mesh(new THREE.CylinderGeometry(size * 0.6, size * 0.1, 1.4, 5), new THREE.MeshBasicMaterial({
+      color, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false,
+    }));
+    tail.rotation.x = Math.PI / 2;
+    tail.position.z = -0.6;
+    g.add(tail);
+  }
+  return g;
 }
 
-export function applyDamage(src, tgt, raw, type = 'physical', opts = {}) {
-  if (!tgt || !tgt.alive) return 0;
-  if (tgt.protected) {
-    if (opts.showProtected !== false) FX.addText(tgt.pos, '水晶护盾', '#9fd8ff', { yOff: 5.2, size: 1.1, life: 0.8 });
-    return 0;
-  }
-  let dmg = raw;
-  if (!opts.trueDamage) {
-    const res = type === 'magic' ? tgt.magicRes : tgt.armor;
-    dmg = raw * (100 / (100 + res));
+export function fireProjectile(u, target, dmg, color, opts = {}) {
+  const speed = opts.speed || 26;
+  const size = opts.size || 0.16;
+  const type = opts.type || 'orb';
+  const mesh = makeProjectileMesh(color, size, type);
+  const origin = new THREE.Vector3(u.pos.x, (u.kind === 'tower' ? 7 : 1.4), u.pos.z);
+  mesh.position.copy(origin);
+  S.scene.add(mesh);
+  S.projectiles.push({
+    mesh, pos: origin, target, source: u, team: u.team,
+    dmg, speed, life: 3.5, color, trail: !!opts.trail, radius: opts.radius || 0,
+    aoe: opts.aoe || 0, hitFx: opts.hitFx, targetPos: target ? target.pos.clone() : null,
+  });
+}
+
+export function attackTarget(u, target, opts = {}) {
+  if (!u.alive || !target || !target.alive) return false;
+  if (u.atkTimer > 0 || isStunned(u)) return false;
+  const d = unitDistance(u, target);
+  if (d > (u.range || 2) + target.radius + 0.4) return false;
+  u.atkTimer = 1 / Math.max(0.3, u.atkSpeed || 1);
+  u.anim && (u.anim.atk = 0.42);
+  faceTo(u, target.pos);
+  const dmg = attackDamage(u);
+  const color = u.kind === 'hero' ? (u.def?.accent || 0xffffff) : u.team === 0 ? 0x7fc4ff : 0xff8a6a;
+  const ranged = (u.range || 0) > 4 || u.kind === 'tower' || u.kind === 'crystal';
+
+  if (!ranged) {
+    addSlash(u.pos, u.facing, color, { radius: u.range > 2.4 ? 3.2 : 2.4 });
+    damage(target, dmg, u);
+    if (u.anim) u.anim.hitT = 0;
   } else {
-    dmg = raw;
-  }
-  if (src && src.kind === 'hero' && !opts.noAmp) {
-    dmg *= 1 + buffValue(src, 'damageAmp');
-  }
-  dmg *= 1 - damageReductionOf(tgt);
-  dmg = Math.max(1, Math.round(dmg));
-
-  if (tgt.shield > 0) {
-    const absorbed = Math.min(tgt.shield, dmg);
-    tgt.shield -= absorbed;
-    dmg -= absorbed;
-    if (absorbed > 0) FX.damageText(tgt.pos, `-${Math.round(absorbed)}`, '#8fd8ff', 0.75);
-  }
-  if (dmg > 0) {
-    tgt.hp -= dmg;
-    const color = type === 'magic' ? '#c891ff' : type === 'true' ? '#ffffff' : '#ffdf6b';
-    FX.damageText(tgt.pos, `${Math.round(dmg)}`, color, opts.big ? 1.35 : 1);
-  }
-  tgt.hitFlash = 0.14;
-  tgt.lastAttacker = src;
-  if (tgt === S.player) SFX.hurt(); else if (src === S.player) SFX.hit();
-  if (src) onHitEffects(src, tgt);
-  if (opts.hitFX !== false && !tgt.isStructure) FX.hitFX(tgt.pos, type === 'magic' ? 0xc891ff : 0xffd27a, !!opts.big);
-  if (tgt.hp <= 0) killUnit(tgt, src);
-  return dmg;
-}
-
-function onHitEffects(src, tgt) {
-  if (src.kind !== 'hero') return;
-  if (src.def.id === 'changfeng' && src.thirdHit) {
-    src.thirdHit = 0;
-    const raw = 60 + src.atk * 0.4;
-    applyDamage(src, tgt, raw, 'true', { trueDamage: true, hitFX: false, noAmp: true });
-    FX.spawnParticles(tgt.pos, { count: 10, color: 0x6ff2ff, speed: 6, size: 0.4, lifeTime: 0.4 });
-  }
-  if (src.def.id === 'wuhen' && src.hp > 0) {
-    // lifesteal-ish shadow drain
-    if (Math.random() < 0.25) healUnit(src, 12, null);
-  }
-}
-
-export function healUnit(u, amount, src) {
-  if (!u.alive) return;
-  const before = u.hp;
-  u.hp = Math.min(u.maxHp, u.hp + amount);
-  const healed = Math.round(u.hp - before);
-  if (healed > 5) FX.damageText(u.pos, `+${healed}`, '#63e58a', 0.85);
-}
-
-export function grantXp(team, pos, amount) {
-  for (const h of S.heroes) {
-    if (!h.alive || h.team !== team) continue;
-    if (Math.hypot(h.pos.x - pos.x, h.pos.z - pos.z) > 16) continue;
-    h.xp += amount;
-    while (h.level < 8 && h.xp >= XP_TABLE[h.level]) {
-      h.level++;
-      levelUpHero(h);
-    }
-  }
-}
-
-function levelUpHero(h) {
-  const s = h.def.stats;
-  const newMax = s.hp + s.hpGrow * (h.level - 1);
-  h.hp += newMax - h.maxHp;
-  h.maxHp = newMax;
-  h.maxMp = s.mp + 22 * (h.level - 1);
-  h.atk = s.atk + s.atkGrow * (h.level - 1);
-  h.armor = s.armor + 3.2 * (h.level - 1);
-  h.magicRes = s.magicRes + 2.2 * (h.level - 1);
-  h.hpReg = s.hpReg + 0.9 * (h.level - 1);
-  h.mpReg = s.mpReg + 0.7 * (h.level - 1);
-  h.speed = s.speed + 0.12 * (h.level - 1);
-  FX.ringPulse(h.pos, { color: TEAM_COLOR[h.team], radius: 3.2, duration: 0.7 });
-  FX.spawnParticles(h.pos, { count: 26, color: 0xffe08a, speed: 7, size: 0.5, lifeTime: 0.8, gravity: -1, yOff: 1 });
-  FX.addText(h.pos, 'LEVEL UP', '#ffe08a', { yOff: 3.6, size: 1.2, life: 1 });
-  if (h === S.player) SFX.levelUp();
-}
-
-export function killUnit(u, killer) {
-  if (!u.alive) return;
-  u.alive = false;
-  u.deadTimer = 0;
-  u.hp = 0;
-  u.target = null;
-
-  if (u.kind === 'hero') {
-    u.deaths++;
-    u.respawnTimer = 7 + u.level * 1.9;
-    if (killer && killer.kind === 'hero') {
-      killer.kills++;
-      S.kills[killer.team]++;
-      grantXp(killer.team, u.pos, 200);
-      FX.addText(u.pos, '击杀', '#ffe08a', { yOff: 3.4, size: 1.5, life: 1.6 });
-      if (killer.def.id === 'wuhen') addBuff(killer, 'atkSpeed', 0.4, 3);
-      addFeed(`${killer.def.name} 击杀了 ${u.def.name}`, killer.team);
-    } else {
-      addFeed(`${u.def.name} 阵亡`, killer && killer.team === 0 ? 0 : 1);
-    }
-    if (u === S.player) { S.playerRespawn = u.respawnTimer; SFX.death(); }
-    FX.spawnParticles(u.pos, { count: 40, color: TEAM_COLOR[u.team], speed: 9, size: 0.7, lifeTime: 0.9, gravity: 2, yOff: 1 });
-    u.model.group.visible = false;
-    removeBuff(u, 'stealth');
-    u.buffs = [];
-    u.shield = 0;
-  } else if (u.kind === 'minion') {
-    if (killer && killer.kind === 'hero') {
-      grantXp(killer.team, u.pos, u.xpValue);
-      if (killer.def.id === 'wuhen') addBuff(killer, 'atkSpeed', 0.4, 3);
-    }
-    FX.spawnParticles(u.pos, { count: 16, color: TEAM_COLOR[u.team], speed: 5, size: 0.4, lifeTime: 0.6, yOff: 1 });
-    S.scene.remove(u.model.group);
-    S.minions = S.minions.filter((m) => m !== u);
-  } else if (u.kind === 'tower') {
-    addFeed(`${TEAM_NAME[u.team]}防御塔被摧毁`, u.team === 0 ? 1 : 0);
-    FX.colPulse(u.pos, 0xffc46b, 8);
-    SFX.towerDown();
-    FX.spawnParticles(u.pos, { count: 70, color: 0xffb347, speed: 12, size: 0.9, lifeTime: 1.4, gravity: 6, yOff: 3 });
-    const crystal = S.crystals.find((c) => c.team === u.team);
-    if (crystal) {
-      crystal.protected = false;
-      if (crystal.model) crystal.model.shieldMat.opacity = 0.03;
-      FX.addText(crystal.pos, '护盾消失', '#ff9a6b', { yOff: 6.4, size: 1.4, life: 2 });
-    }
-    const idx = S.towers.indexOf(u);
-    if (idx >= 0) S.towers.splice(idx, 1);
-    u.model.group.traverse((o) => { if (o.isMesh) o.castShadow = false; });
-    FX.addEffect(u.model.group, 1.2, (e, p) => {
-      e.mesh.position.y = -p * 6;
-      e.mesh.rotation.z = p * 0.4;
+    fireProjectile(u, target, dmg, color, {
+      speed: u.kind === 'tower' ? 24 : u.kind === 'crystal' ? 26 : 32,
+      size: u.kind === 'tower' ? 0.3 : 0.16,
+      type: u.kind === 'hero' && (u.def.weapon === 'bow' || u.def.weapon === 'crossbow') ? 'arrow' : 'orb',
+      trail: u.kind === 'hero',
     });
-  } else if (u.kind === 'crystal') {
-    addFeed(`${TEAM_NAME[u.team]}水晶被摧毁`, u.team === 0 ? 1 : 0);
-    FX.colPulse(u.pos, TEAM_COLOR[u.team], 16);
-    FX.spawnParticles(u.pos, { count: 160, color: TEAM_COLOR[u.team], speed: 16, size: 1.2, lifeTime: 2, gravity: 4, yOff: 3 });
-    endGame(u.team === 0 ? 1 : 0);
+    SFX.cast && u.kind === 'hero' && Math.random() < 0.4 && SFX.cast('magic');
   }
-  S.units = S.units.filter((o) => !(o === u && u.kind === 'minion'));
-}
-
-export function addFeed(text, killerTeam) {
-  S.feed.unshift({ text, team: killerTeam, t: S.time });
-  if (S.feed.length > 5) S.feed.pop();
-  if (S.hud && S.hud.addFeed) S.hud.addFeed(text, killerTeam);
-}
-
-export function endGame(winnerTeam) {
-  if (S.over) return;
-  S.over = true;
-  S.result = { winner: winnerTeam, playerWin: winnerTeam === S.player.team };
-  if (S.hud && S.hud.showResult) S.hud.showResult(S.result);
-}
-
-// ---------------- spawning ----------------
-
-export function spawnHero(def, team, isPlayer) {
-  const u = new Unit('hero', team, team === 0 ? S.world.blueSpawn : S.world.redSpawn, { radius: 0.62 });
-  u.def = def;
-  u.isPlayer = !!isPlayer;
-  const s = def.stats;
-  u.level = 1;
-  u.maxHp = s.hp; u.hp = s.hp;
-  u.maxMp = s.mp; u.mp = s.mp;
-  u.atk = s.atk;
-  u.armor = s.armor;
-  u.magicRes = s.magicRes;
-  u.speed = s.speed;
-  u.range = s.range;
-  u.atkInterval = s.atkInterval;
-  u.hpReg = s.hpReg;
-  u.mpReg = s.mpReg;
-  u.thirdHit = 0;
-  u.skillCds = [0, 0, 0, 0];
-  u.passiveStacks = 0;
-  u.respawnTimer = 0;
-  u.retreatThreshold = 0.36;
-  u.anim = { walk: 0, atk: 0, cast: 0 };
-
-  const model = buildHeroModel(def, team);
-  model.group.position.copy(u.pos);
-  S.scene.add(model.group);
-  u.model = model;
-  u.homePos = (team === 0 ? S.world.blueSpawn : S.world.redSpawn).clone();
-  S.units.push(u);
-  S.heroes.push(u);
-  if (team === 0) S.allies.push(u); else S.enemies.push(u);
-  if (isPlayer) S.player = u;
-  return u;
-}
-
-export function spawnMinion(team, type) {
-  const t = MINION_TYPES[type];
-  const base = team === 0 ? S.world.blueSpawn : S.world.redSpawn;
-  const u = new Unit('minion', team, new THREE.Vector3(base.x + (team === 0 ? 2 : -2), 0, base.z + (Math.random() - 0.5) * 3), { radius: t.radius });
-  u.type = type;
-  u.maxHp = t.hp; u.hp = t.hp;
-  u.atk = t.atk;
-  u.armor = t.armor;
-  u.magicRes = t.magicRes;
-  u.speed = t.speed;
-  u.range = t.range;
-  u.atkInterval = t.atkInterval;
-  u.xpValue = t.xp;
-  u.rangeAttack = type === 'ranged';
-  u.laneOffset = (Math.random() - 0.5) * 5;
-  u.waypoint = new THREE.Vector3(team === 0 ? 66 : -66, 0, u.laneOffset);
-  const model = buildMinionModel(team, type);
-  model.group.position.copy(u.pos);
-  S.scene.add(model.group);
-  u.model = model;
-  S.units.push(u);
-  S.minions.push(u);
-  return u;
-}
-
-export function spawnTower(team) {
-  const pos = team === 0 ? S.world.blueTower : S.world.redTower;
-  const u = new Unit('tower', team, pos, { radius: TOWER_STATS.radius });
-  u.maxHp = TOWER_STATS.hp; u.hp = TOWER_STATS.hp;
-  u.atk = TOWER_STATS.atk;
-  u.armor = TOWER_STATS.armor;
-  u.magicRes = TOWER_STATS.magicRes;
-  u.range = TOWER_STATS.range;
-  u.atkInterval = TOWER_STATS.atkInterval;
-  u.speed = 0;
-  const model = buildTowerModel(team);
-  model.group.position.copy(pos);
-  S.scene.add(model.group);
-  u.model = model;
-  u.homePos = pos.clone();
-  S.units.push(u);
-  S.towers.push(u);
-  return u;
-}
-
-export function spawnCrystal(team) {
-  const pos = team === 0 ? S.world.blueBase : S.world.redBase;
-  const u = new Unit('crystal', team, pos, { radius: CRYSTAL_STATS.radius });
-  u.maxHp = CRYSTAL_STATS.hp; u.hp = CRYSTAL_STATS.hp;
-  u.armor = CRYSTAL_STATS.armor;
-  u.magicRes = CRYSTAL_STATS.magicRes;
-  u.range = 0;
-  u.speed = 0;
-  u.protected = true;
-  const model = buildCrystalModel(team);
-  model.group.position.copy(pos);
-  S.scene.add(model.group);
-  u.model = model;
-  u.homePos = pos.clone();
-  S.units.push(u);
-  S.crystals.push(u);
-  return u;
-}
-
-// ---------------- attacks ----------------
-
-export function attackTarget(u, tgt) {
-  if (!tgt || !tgt.alive || u.atkTimer > 0) return false;
-  const d = unitDistance(u, tgt);
-  if (d > u.range + tgt.radius) return false;
-  u.atkTimer = attackIntervalOf(u);
-  u.anim.atk = 0.3;
-  faceTo(u, tgt.pos);
-  const isRanged = u.kind === 'hero' ? u.def.stats.range > 4 : (u.kind === 'tower' || u.rangeAttack);
-  let towerRamp = 1;
-  if (u.kind === 'tower') {
-    if (u._rampTarget === tgt.id) u._ramp = Math.min(4, (u._ramp || 0) + 1);
-    else { u._ramp = 0; u._rampTarget = tgt.id; }
-    towerRamp = 1 + u._ramp * 0.22;
-  }
-
-  if (isRanged) {
-    const dir = V.set(tgt.pos.x - u.pos.x, 0, tgt.pos.z - u.pos.z).normalize().clone();
-    const dmg = u.atk * towerRamp;
-    const color = u.kind === 'hero' ? u.def.colors.accent : u.kind === 'tower' ? TEAM_COLOR[u.team] : 0xffe6b0;
-    spawnProjectile({
-      owner: u, team: u.team, pos: u.pos.clone().setY(1.35), dir, speed: u.kind === 'tower' ? 32 : 26,
-      radius: u.kind === 'tower' ? 0.55 : 0.4, dmg, type: 'physical',
-      color, size: u.kind === 'tower' ? 0.5 : 0.3, range: u.range + 12,
-      onHit: (t) => {
-        applyDamage(u, t, dmg, 'physical');
-        if (u.kind === 'hero' && u.def.id === 'changfeng') {
-          u.thirdHit = (u.thirdHit || 0) + 1;
-          if (u.thirdHit >= 3) u.thirdHit = 2;
-        }
-        if (u.kind === 'hero' && u.def.id === 'zhuyue') {
-          const c = (t._arrowCount || 0) + 1;
-          t._arrowCount = c;
-          if (c >= 3) {
-            t._arrowCount = 0;
-            applyDamage(u, t, t.maxHp * 0.06, 'true', { trueDamage: true, big: true, hitFX: false });
-            FX.spawnParticles(t.pos, { count: 14, color: 0x9fe8ff, speed: 5, size: 0.4, lifeTime: 0.5 });
-          }
-        }
-      },
-    });
-  } else {
-    const dmg = u.atk;
-    const t2 = u.kind === 'hero' ? tgt : tgt;
-    applyDamage(u, t2, dmg, 'physical', { big: u.kind === 'hero' });
-    FX.slashFX(tgt.pos, Math.atan2(tgt.pos.z - u.pos.z, tgt.pos.x - u.pos.x), {
-      color: u.kind === 'hero' ? u.def.colors.accent : 0xffe6b0,
-      radius: u.kind === 'hero' ? 2.3 : 1.5, duration: 0.22,
-    });
-    if (u.kind === 'hero' && u.def.id === 'changfeng') {
-      u.thirdHit = (u.thirdHit || 0) + 1;
-      if (u.thirdHit >= 3) u.thirdHit = 3;
-    }
-    if (u.kind === 'hero' && u.def.id === 'zhuyue') {
-      const c = (tgt._arrowCount || 0) + 1;
-      tgt._arrowCount = c;
-    }
-  }
-  if (u.kind === 'hero' && u.stealth) { removeBuff(u, 'stealth'); }
   return true;
 }
 
-export function faceTo(u, pos) {
-  u.yaw = Math.atan2(pos.x - u.pos.x, pos.z - u.pos.z);
-  if (u.model) u.model.group.rotation.y = u.yaw;
-}
-
-// ---------------- projectiles ----------------
-
-export function spawnProjectile(cfg) {
-  const mesh = new THREE.Mesh(
-    new THREE.SphereGeometry(cfg.size || 0.3, 10, 8),
-    new THREE.MeshBasicMaterial({
-      color: cfg.color || 0xffffff, transparent: true, opacity: 0.72,
-      blending: THREE.AdditiveBlending, depthWrite: false,
-    }),
-  );
-  mesh.position.copy(cfg.pos);
-  S.scene.add(mesh);
-  const glow = new THREE.Mesh(new THREE.SphereGeometry((cfg.size || 0.3) * 2.2, 10, 8), new THREE.MeshBasicMaterial({
-    color: cfg.color || 0xffffff, transparent: true, opacity: 0.14,
-    blending: THREE.AdditiveBlending, depthWrite: false,
-  }));
-  mesh.add(glow);
-
-  const p = {
-    ...cfg,
-    mesh,
-    life: cfg.life || 2.2,
-    traveled: 0,
-    hitSet: new Set(),
-    pierce: cfg.pierce || 0,
-    dir: cfg.dir.clone().normalize(),
-    trailColor: cfg.color || 0xffffff,
-  };
-  S.projectiles.push(p);
-  return p;
-}
-
+// ---------------- 更新 ----------------
 export function updateProjectiles(dt) {
   for (let i = S.projectiles.length - 1; i >= 0; i--) {
     const p = S.projectiles[i];
     p.life -= dt;
-    const step = p.speed * dt;
-    p.pos.addScaledVector(p.dir, step);
-    p.traveled += step;
+    if (p.life <= 0) {
+      S.scene.remove(p.mesh);
+      S.projectiles.splice(i, 1);
+      continue;
+    }
+    let tx, ty, tz;
+    if (p.target && p.target.alive) {
+      p.targetPos.set(p.target.pos.x, p.target.kind === 'tower' ? 6.2 : 1.3, p.target.pos.z);
+      tx = p.target.pos.x; ty = p.target.kind === 'tower' ? 6.2 : 1.3; tz = p.target.pos.z;
+    } else {
+      if (!p.targetPos) { S.scene.remove(p.mesh); S.projectiles.splice(i, 1); continue; }
+      tx = p.targetPos.x; ty = 1.0; tz = p.targetPos.z;
+    }
+    const dx = tx - p.pos.x, dy = ty - p.pos.y, dz = tz - p.pos.z;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 0.6) {
+      const t = p.target && p.target.alive ? p.target : null;
+      if (t) damage(t, p.dmg, p.source);
+      const hp = new THREE.Vector3(tx, 1.0, tz);
+      if (p.trail) fxExplosion(hp, p.color, 1.6, 0.4);
+      else spawnParticles(hp, { count: 6, color: p.color, speed: 3, lifeTime: 0.3, size: 0.3, yOff: 0, gravity: -3 });
+      S.scene.remove(p.mesh);
+      S.projectiles.splice(i, 1);
+      continue;
+    }
+    const step = Math.min(len, p.speed * dt);
+    p.pos.x += (dx / len) * step;
+    p.pos.y += (dy / len) * step;
+    p.pos.z += (dz / len) * step;
     p.mesh.position.copy(p.pos);
-    p.mesh.rotation.y += dt * 12;
+    if (p.trail && Math.random() < 0.9) {
+      spawnParticles(p.pos, { count: 1, color: p.color, speed: 0.6, lifeTime: 0.28, size: 0.22, yOff: 0, gravity: 0, spread: 0.1 });
+    }
+  }
+}
 
-    if (Math.random() < 0.7) {
-      FX.spawnParticles(p.pos, {
-        count: 1, color: p.trailColor, speed: 0.8, size: (p.size || 0.3) * 1.5,
-        lifeTime: 0.25, gravity: 0, dragCoef: 4, yOff: 0,
+function updateHeroTimers(u, dt) {
+  u.stunT = Math.max(0, u.stunT - dt);
+  u.slowT = Math.max(0, u.slowT - dt);
+  if (u.slowT <= 0) u.slowPct = 0;
+  u.stealthT = Math.max(0, u.stealthT - dt);
+  u.shieldT = Math.max(0, u.shieldT - dt);
+  if (u.shieldT <= 0) u.shield = 0;
+  for (let i = 0; i < 4; i++) u.skillCds[i] = Math.max(0, u.skillCds[i] - dt);
+  u.atkTimer = Math.max(0, u.atkTimer - dt);
+  u.recallT = Math.max(0, (u.recallT || 0) - dt);
+  u.lastHitT = Math.max(0, (u.lastHitT || 0) - dt);
+
+  const atBase = Math.hypot(u.pos.x - u.homePos.x, u.pos.z - u.homePos.z) < 10;
+  u.atBase = atBase;
+  const regen = atBase ? 0.09 : 0.012;
+  u.hp = Math.min(u.maxHp, u.hp + u.maxHp * regen * dt);
+  u.mp = Math.min(u.maxMp, u.mp + u.maxMp * (atBase ? 0.16 : 0.022) * dt);
+
+  for (let i = u.buffs.length - 1; i >= 0; i--) {
+    u.buffs[i].t -= dt;
+    if (u.buffs[i].t <= 0) u.buffs.splice(i, 1);
+  }
+}
+
+function updateNeutralsTimers(u, dt) {
+  u.atkTimer = Math.max(0, u.atkTimer - dt);
+  u.stunT = Math.max(0, u.stunT - dt);
+  u.hp = Math.min(u.maxHp, u.hp + u.maxHp * 0.01 * dt);
+}
+
+function moveToward(u, x, z, dt) {
+  if (isStunned(u)) { u._moveSpeed = 0; return; }
+  const dx = x - u.pos.x, dz = z - u.pos.z;
+  const d = Math.hypot(dx, dz);
+  if (d < 0.08) { u._moveSpeed = 0; return; }
+  const sp = moveSpeedOf(u);
+  const step = Math.min(d, sp * dt);
+  u.pos.x += (dx / d) * step;
+  u.pos.z += (dz / d) * step;
+  u._moveSpeed = sp;
+  u.facing = Math.atan2(dx, dz);
+  if (u.model) u.model.group.rotation.y = u.facing;
+}
+
+function clampBounds(u) {
+  if (u.kind === 'tower' || u.kind === 'crystal') return;
+  const r = u.radius || 0.6;
+  u.pos.x = Math.max(-BOUND + r, Math.min(BOUND - r, u.pos.x));
+  u.pos.z = Math.max(-BOUND + r, Math.min(BOUND - r, u.pos.z));
+}
+
+function separate() {
+  const list = S.units;
+  for (let i = 0; i < list.length; i++) {
+    const a = list[i];
+    if (!a.alive || a.kind === 'tower' || a.kind === 'crystal') continue;
+    for (let j = i + 1; j < list.length; j++) {
+      const b = list[j];
+      if (!b.alive || b.kind === 'tower' || b.kind === 'crystal') continue;
+      if (a.kind === 'monster' && b.kind === 'monster') continue;
+      const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
+      const minD = (a.radius || 0.6) + (b.radius || 0.6);
+      const d2 = dx * dx + dz * dz;
+      if (d2 > minD * minD || d2 < 1e-6) continue;
+      const d = Math.sqrt(d2);
+      const push = (minD - d) * 0.5;
+      const nx = dx / d, nz = dz / d;
+      if (!isStunned(a)) { a.pos.x -= nx * push; a.pos.z -= nz * push; }
+      if (!isStunned(b)) { b.pos.x += nx * push; b.pos.z += nz * push; }
+    }
+  }
+}
+
+function updateMinion(u, dt) {
+  if (!u.alive) return;
+  updateNeutralsTimers(u, dt);
+  if (isStunned(u)) { u._moveSpeed = 0; return; }
+
+  const tgt = nearestEnemy(u, u.range + 4.5);
+  if (tgt && !isHiddenFrom(tgt, u)) {
+    const d = unitDistance(u, tgt);
+    if (d <= u.range + tgt.radius) {
+      attackTarget(u, tgt);
+      u._moveSpeed = 0;
+      return;
+    }
+    // 追击过远则继续推进
+    if (d < u.range + 5.5) {
+      moveToward(u, tgt.pos.x, tgt.pos.z, dt);
+      return;
+    }
+  }
+  // 沿兵线推进
+  const path = u.path;
+  if (path && u.pathIndex < path.length) {
+    const wp = path[u.pathIndex];
+    const d = Math.hypot(u.pos.x - wp.x, u.pos.z - wp.z);
+    if (d < 2.6) u.pathIndex++;
+    else moveToward(u, wp.x, wp.z, dt);
+  } else {
+    const enemyBase = baseOf(1 - u.team);
+    moveToward(u, enemyBase.x, enemyBase.z, dt);
+  }
+}
+
+function updateTower(u, dt) {
+  if (!u.alive) return;
+  updateNeutralsTimers(u, dt);
+  if (!u.aiTarget || !u.aiTarget.alive || unitDistance(u, u.aiTarget) > u.range + 2.5) {
+    let best = null, bestD = u.range;
+    for (const o of S.units) {
+      if (!o.alive || o.team === u.team || o.team === 2) continue;
+      if (isHiddenFrom(o, u)) continue;
+      const d = unitDistance(u, o);
+      if (d < bestD) {
+        bestD = d; best = o;
+      }
+    }
+    u.aiTarget = best;
+  }
+  if (u.aiTarget) attackTarget(u, u.aiTarget);
+}
+
+function updateCrystal(u, dt) {
+  if (!u.alive) return;
+  updateNeutralsTimers(u, dt);
+  if (!u.aiTarget || !u.aiTarget.alive || unitDistance(u, u.aiTarget) > u.range + 3) {
+    u.aiTarget = nearestEnemy(u, u.range);
+  }
+  if (u.aiTarget) attackTarget(u, u.aiTarget);
+}
+
+function updateMonster(u, dt) {
+  if (!u.alive) return;
+  updateNeutralsTimers(u, dt);
+  const tgt = nearestEnemy(u, u.range + 5);
+  if (tgt) {
+    const d = unitDistance(u, tgt);
+    if (d <= u.range + tgt.radius) attackTarget(u, tgt);
+    else if (Math.hypot(u.homePos.x - u.pos.x, u.homePos.z - u.pos.z) < (u.leash || 8)) {
+      moveToward(u, tgt.pos.x, tgt.pos.z, dt);
+    }
+    return;
+  }
+  u._moveSpeed = 0;
+  const dHome = Math.hypot(u.homePos.x - u.pos.x, u.homePos.z - u.pos.z);
+  if (dHome > 2) moveToward(u, u.homePos.x, u.homePos.z, dt);
+  else if (u.kind === 'monster') {
+    u.hp = Math.min(u.maxHp, u.hp + u.maxHp * 0.05 * dt);
+  }
+}
+
+function updateHeroMotion(u, dt) {
+  if (!u.alive) return;
+  if (u.isPlayer) {
+    // 玩家移动由 main.js 控制
+    return;
+  }
+  if (isStunned(u)) { u._moveSpeed = 0; return; }
+  const target = u.aiTarget;
+  if (target && target.alive) {
+    const d = unitDistance(u, target);
+    if (d <= u.range + target.radius + 0.2) {
+      attackTarget(u, target);
+      u._moveSpeed = 0;
+      return;
+    }
+    moveToward(u, target.pos.x, target.pos.z, dt);
+    return;
+  }
+  if (u.dest) {
+    const d = Math.hypot(u.pos.x - u.dest.x, u.pos.z - u.dest.z);
+    if (d < 1.2) { u.dest = null; u._moveSpeed = 0; }
+    else moveToward(u, u.dest.x, u.dest.z, dt);
+    return;
+  }
+  u._moveSpeed = 0;
+}
+
+function respawnHero(u) {
+  u.alive = true;
+  u.deadT = 0;
+  u.anim.dead = 0;
+  u.anim.spawnT = 0;
+  u.hp = u.maxHp;
+  u.mp = u.maxMp;
+  u.pos.copy(u.homePos);
+  u.stealthT = 0; u.stunT = 0; u.slowT = 0; u.slowPct = 0;
+  u.shield = 0; u.shieldT = 0;
+  u.aiTarget = null; u.dest = null; u.aiState = 'lane';
+  u.model.group.position.copy(u.pos);
+  u.model.group.visible = true;
+  u.model.group.scale.setScalar(0.15);
+  spawnLightPillar(u.pos, u.isPlayer ? 0xffe6a8 : TEAM_COLOR[u.team], 9, 1);
+  ringPulse(u.pos, { color: TEAM_COLOR[u.team], radius: 5, duration: 0.9 });
+}
+
+export function updateUnits(dt) {
+  for (const u of S.units) {
+    if (!u.alive) {
+      u.deadT = (u.deadT || 0) + dt;
+      if (u.kind === 'hero') {
+        u.respawnT -= dt;
+        if (u.respawnT <= 0) respawnHero(u);
+      } else if (u.kind === 'minion' && u.deadT > 2.4) {
+        u.model.group.visible = false;
+      } else if (u.kind === 'tower' && u.deadT > 0.9) {
+        u.model.group.visible = false;
+      }
+      updateModelVisual(u, dt);
+      continue;
+    }
+
+    if (u.kind === 'hero') {
+      updateHeroTimers(u, dt);
+      updateHeroMotion(u, dt);
+      // 出生动画
+      if (u.anim.spawnT < 1) {
+        u.anim.spawnT = Math.min(1, u.anim.spawnT + dt * 2.6);
+        const e = 1 - Math.pow(1 - u.anim.spawnT, 3);
+        u.model.group.scale.setScalar((u.model.baseScale || 1) * (0.2 + 0.8 * e));
+      }
+      // 隐身表现
+      const stealth = u.stealthT > 0;
+      if (!u.isPlayer) u.model.body.visible = !stealth;
+      u.inBush = inBush(u.pos.x, u.pos.z);
+      u.hidden = isHiddenFrom(u, S.player);
+      const myTeam = S.player ? S.player.team : 0;
+      u.model.group.visible = !(u.team !== myTeam && u.hidden);
+    } else if (u.kind === 'minion') {
+      updateMinion(u, dt);
+      u.inBush = inBush(u.pos.x, u.pos.z);
+      u.hidden = isHiddenFrom(u, S.player);
+      const myTeam = S.player ? S.player.team : 0;
+      u.model.group.visible = !(u.team !== myTeam && u.hidden);
+    } else if (u.kind === 'tower') {
+      updateTower(u, dt);
+    } else if (u.kind === 'crystal') {
+      updateCrystal(u, dt);
+    } else if (u.kind === 'monster' || u.kind === 'boss') {
+      updateMonster(u, dt);
+    }
+
+    clampBounds(u);
+    u.model.group.position.set(u.pos.x, 0, u.pos.z);
+    updateModelVisual(u, dt);
+  }
+
+  // 残影拖尾 / 脚步尘土
+  for (const u of S.heroes) {
+    if (!u.alive || u._moveSpeed < 0.5) continue;
+    if (Math.random() < dt * 6) {
+      spawnParticles(u.pos, {
+        count: 1, color: u.team === 0 ? 0x8fd8ff : 0xffb0a0, speed: 0.8,
+        lifeTime: 0.5, size: 0.22, yOff: 0.08, gravity: 0.6, floor: true, spread: 0.5,
       });
     }
+  }
 
-    let hit = null;
-    for (const o of S.units) {
-      if (!o.alive || o.team === p.team || o.stealth) continue;
-      if (p.hitSet.has(o.id)) continue;
-      if (Math.hypot(o.pos.x - p.pos.x, o.pos.z - p.pos.z) > o.radius + (p.radius || 0.4)) continue;
-      if (o.isStructure && p.hitSet.has(o.id)) continue;
-      hit = o;
-      break;
-    }
+  separate();
+  updateProjectiles(dt);
+}
 
-    if (hit) {
-      p.hitSet.add(hit.id);
-      if (p.onHit) p.onHit(hit);
-      if (p.explode) {
-        explodeAt(p, hit.pos);
-        removeProjectile(i);
-        continue;
-      }
-      if (p.pierce > 0) {
-        p.pierce--;
-      } else {
-        FX.hitFX(hit.pos, p.trailColor, false);
-        removeProjectile(i);
-        continue;
-      }
-    }
-
-    if (p.life <= 0 || p.traveled > (p.range || 30)) {
-      if (p.explode) explodeAt(p, p.pos);
-      removeProjectile(i);
+// 清理过期的尸体小兵
+export function cleanupUnits() {
+  for (let i = S.units.length - 1; i >= 0; i--) {
+    const u = S.units[i];
+    if (!u.alive && u.kind === 'minion' && u.deadT > 4) {
+      S.scene.remove(u.model.group);
+      S.units.splice(i, 1);
+      const mi = S.minions.indexOf(u);
+      if (mi >= 0) S.minions.splice(mi, 1);
     }
   }
 }
 
-function explodeAt(p, pos) {
-  FX.ringPulse(pos, { color: p.trailColor, radius: p.explode, duration: 0.45, filled: true, opacity: 0.5 });
-  FX.spawnParticles(pos, { count: 24, color: p.trailColor, speed: 9, size: 0.55, lifeTime: 0.55, yOff: 0.6 });
-  for (const o of enemiesInRadius(p.team, pos, p.explode, false)) {
-    const dmg = p.explodeDmg + (p.explodeRatio ? (p.owner ? p.owner.atk * p.explodeRatio : 0) : 0);
-    applyDamage(p.owner, o, dmg, p.magic ? 'magic' : 'physical', { big: true });
-  }
-}
-
-function removeProjectile(i) {
-  const p = S.projectiles[i];
-  S.scene.remove(p.mesh);
-  p.mesh.traverse((o) => { if (o.material) o.material.dispose(); if (o.geometry) o.geometry.dispose(); });
-  S.projectiles.splice(i, 1);
-}
-
-// ---------------- misc ----------------
-
-export function resolveCollisions() {
-  const movers = S.units.filter((u) => u.alive && !u.isStructure);
-  for (let i = 0; i < movers.length; i++) {
-    for (let j = i + 1; j < movers.length; j++) {
-      const a = movers[i], b = movers[j];
-      let dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
-      let d = Math.hypot(dx, dz);
-      const minD = a.radius + b.radius;
-      if (d < minD && d > 0.0001) {
-        const push = (minD - d) * 0.5;
-        dx /= d; dz /= d;
-        const aStatic = a.kind === 'hero' ? 0.6 : 1;
-        const bStatic = b.kind === 'hero' ? 0.6 : 1;
-        a.pos.x -= dx * push * aStatic; a.pos.z -= dz * push * aStatic;
-        b.pos.x += dx * push * bStatic; b.pos.z += dz * push * bStatic;
+// 野怪营地刷新
+export function updateCamps(dt) {
+  for (const c of MAP.camps) {
+    if (c.respawnT > 0) {
+      c.respawnT -= dt;
+      if (c.respawnT <= 0) {
+        spawnCamp(c, c.count);
       }
     }
-  }
-  const bd = S.world.bounds;
-  for (const u of movers) {
-    u.pos.x = Math.max(bd.minX, Math.min(bd.maxX, u.pos.x));
-    u.pos.z = Math.max(bd.minZ, Math.min(bd.maxZ, u.pos.z));
-    if (u.model) u.model.group.position.set(u.pos.x, u.model.group.position.y, u.pos.z);
-  }
-}
-
-export function updateUnitVisual(u, dt) {
-  if (!u.model || u.kind === 'crystal') return;
-  const m = u.model;
-  const moving = u._moveSpeed > 0.4;
-  u.anim.walk += dt * (moving ? 9 : 0);
-  u.anim.atk = Math.max(0, u.anim.atk - dt);
-  u.anim.cast = Math.max(0, u.anim.cast - dt * 1.6);
-
-  if (m.legL && m.legR) {
-    const s = Math.sin(u.anim.walk) * (moving ? 0.75 : 0);
-    m.legL.rotation.x = s;
-    m.legR.rotation.x = -s;
-  }
-  if (m.armL) {
-    const s = Math.sin(u.anim.walk) * (moving ? 0.45 : 0);
-    m.armL.rotation.x = -s - u.anim.cast * 1.8;
-    if (m.armR) m.armR.rotation.x = s - u.anim.atk * 3.2 - u.anim.cast * 1.2;
-  }
-  if (m.body) {
-    m.body.position.y = moving ? Math.abs(Math.sin(u.anim.walk)) * 0.05 : 0;
-    m.body.rotation.z = 0;
-  }
-  if (m.cape) m.cape.rotation.x = 0.12 + (moving ? 0.38 : 0) + Math.sin(S.time * 3 + u.id) * 0.05;
-  if (m.ringMat) m.ringMat.opacity = 0.45 + Math.sin(S.time * 4 + u.id) * 0.12;
-
-  if (u.hitFlash > 0) {
-    u.hitFlash -= dt;
-    const k = Math.max(0, u.hitFlash / 0.14);
-    if (m.torso) m.torso.material.emissive.setRGB(k * 0.9, k * 0.2, k * 0.1);
-  }
-  if (m.torso) m.torso.material.emissiveIntensity = 1;
-  if (u.kind === 'hero') m.group.position.y = 0;
-
-  if (u.kind === 'tower' && m.core) {
-    m.core.rotation.y += dt * 1.4;
-    m.core.position.y = 5.5 + Math.sin(S.time * 2) * 0.12;
-    if (m.ring) m.ring.rotation.z += dt * 1.1;
-    if (m.ring2) m.ring2.rotation.z -= dt * 0.8;
-  }
-}
-
-export function updateCrystalVisual(u, dt) {
-  if (!u.model) return;
-  const m = u.model;
-  m.core.rotation.y += dt * 0.6;
-  m.core.position.y = 3.3 + Math.sin(S.time * 1.5) * 0.14;
-  m.ringA.rotation.z += dt * 0.8;
-  if (m.shieldMat) {
-    m.shieldMat.opacity = u.protected ? 0.03 + Math.sin(S.time * 3) * 0.012 : 0.008;
-    m.shield.scale.setScalar(1 + Math.sin(S.time * 2) * 0.02);
-  }
-  if (u.hp / u.maxHp < 0.4) {
-    m.coreMat.emissiveIntensity = 1.3 + Math.sin(S.time * 6) * 0.5;
   }
 }

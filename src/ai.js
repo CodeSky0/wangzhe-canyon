@@ -1,264 +1,365 @@
-import * as THREE from 'three';
 import { S } from './state.js';
+import { MAP, lanePathFor, towersFor } from './data.js';
 import {
-  attackTarget, unitDistance, moveSpeedOf, nearestEnemy, isStunned, buffValue,
+  nearestEnemy, nearestAlly, unitDistance, isHiddenFrom, isStunned, moveSpeedOf,
 } from './units.js';
 import { castSkill, skillReady } from './skills.js';
 
-function moveToward(u, tx, tz, dt, speedScale = 1) {
-  let dx = tx - u.pos.x, dz = tz - u.pos.z;
-  const len = Math.hypot(dx, dz);
-  if (len < 0.15) { u._moveSpeed = 0; return; }
-  dx /= len; dz /= len;
-  const sp = moveSpeedOf(u) * speedScale;
-  const step = Math.min(len, sp * dt);
-  u.pos.x += dx * step;
-  u.pos.z += dz * step;
-  u._moveSpeed = step / dt;
-  u.yaw = Math.atan2(dx, dz);
-  u.model.group.rotation.y = u.yaw;
+const dist = (a, b) => Math.hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z);
+
+function basePos(u) {
+  return u.team === 0 ? MAP.blueBase : MAP.redBase;
 }
 
-function enemiesOf(team, includeStealth = false) {
-  return S.units.filter((o) => o.alive && o.team !== team && (includeStealth || !o.stealth));
+function enemiesNear(pos, team, radius) {
+  const out = [];
+  for (const o of S.units) {
+    if (!o.alive || o.team === team || o.team === 2) continue;
+    if (Math.hypot(o.pos.x - pos.x, o.pos.z - pos.z) <= radius) out.push(o);
+  }
+  return out;
 }
 
-function frontLineX(team) {
-  let mx = team === 0 ? -60 : 60;
+function heroEnemiesNear(pos, team, radius) {
+  return enemiesNear(pos, team, radius).filter((o) => o.kind === 'hero');
+}
+
+function findNearestCamp(u) {
+  let best = null, bestD = 1e9;
+  for (const c of MAP.camps) {
+    if ((c.aliveCount || 0) <= 0) continue;
+    const d = Math.hypot(c.x - u.pos.x, c.z - u.pos.z);
+    if (d < bestD) { bestD = d; best = c; }
+  }
+  return best;
+}
+
+function findJungleMonster(u, camp) {
+  let best = null, bestD = 1e9;
+  for (const o of S.neutrals) {
+    if (!o.alive || o.campId !== camp.id) continue;
+    const d = unitDistance(u, o);
+    if (d < bestD) { bestD = d; best = o; }
+  }
+  return best;
+}
+
+function laneMinions(u, team, lane) {
+  return S.minions.filter((m) => m.alive && m.team === team && m.lane === lane);
+}
+
+function nearestTowerInLane(u) {
+  let best = null, bestD = 1e9;
+  for (const s of S.structures) {
+    if (!s.alive || s.team === u.team || s.kind !== 'tower') continue;
+    if (s.lane !== u.lane) continue;
+    const d = unitDistance(u, s);
+    if (d < bestD) { bestD = d; best = s; }
+  }
+  return best;
+}
+
+function ownTowerInLane(u) {
+  let best = null, bestD = 1e9;
+  for (const s of S.structures) {
+    if (!s.alive || s.team !== u.team || s.kind !== 'tower') continue;
+    if (s.lane !== u.lane) continue;
+    const d = unitDistance(u, s);
+    if (d < bestD) { bestD = d; best = s; }
+  }
+  return best;
+}
+
+function pickTarget(u) {
+  // 团战优先：附近敌英雄
+  const enemyHeroes = heroEnemiesNear(u.pos, u.team, u.role === '刺客' ? 15 : 13);
+  const myHp = u.hp / u.maxHp;
+  for (const h of enemyHeroes) {
+    if (isHiddenFrom(h, u)) continue;
+    const d = unitDistance(u, h);
+    // 血量优势或对方残血才强打
+    if (myHp > 0.45 || h.hp / h.maxHp < 0.35 || d < u.range + 1.5) return h;
+  }
+  // 小兵
+  let best = null, bestD = 1e9;
   for (const m of S.minions) {
-    if (m.team !== team) continue;
-    if (team === 0) mx = Math.max(mx, m.pos.x);
-    else mx = Math.min(mx, m.pos.x);
+    if (!m.alive || m.team === u.team) continue;
+    const d = unitDistance(u, m);
+    if (d < 18 && d < bestD) { bestD = d; best = m; }
   }
-  return mx;
+  if (best) return best;
+  // 防御塔 / 水晶
+  for (const s of S.structures) {
+    if (!s.alive || s.team === u.team) continue;
+    if (s.kind === 'tower' && s.lane !== u.lane && u.role !== '刺客') continue;
+    const d = unitDistance(u, s);
+    if (d < 19 && myHp > 0.4) return s;
+  }
+  return null;
 }
 
-function chooseTarget(u) {
-  const cands = enemiesOf(u.team);
-  const hpRatio = u.hp / u.maxHp;
-  let heroA = null, heroD = Infinity;
-  for (const o of cands) {
-    if (o.kind !== 'hero') continue;
-    const d = unitDistance(u, o);
-    if (d < heroD) { heroD = d; heroA = o; }
-  }
-  const isRanged = u.range > 4;
+function tryCast(u, target) {
+  if (u.aiCastCd > 0 || isStunned(u)) return;
+  const d = unitDistance(u, target);
+  const sk = u.def.skills;
+  const myHp = u.hp / u.maxHp;
+  const tgtHp = target.kind === 'hero' ? target.hp / target.maxHp : 1;
 
-  if (heroA && heroD < u.range + (isRanged ? 3 : 5) && (hpRatio > 0.35 || heroD < 3)) return heroA;
-
-  let minion = null, minionD = Infinity;
-  for (const o of cands) {
-    if (o.kind !== 'minion') continue;
-    const d = unitDistance(u, o);
-    if (d < minionD) { minionD = d; minion = o; }
-  }
-  if (minion && minionD < (isRanged ? 13 : 9)) return minion;
-
-  if (heroA && heroD < 9 && hpRatio > 0.5) return heroA;
-
-  // structures
-  let structure = null, sD = Infinity;
-  for (const o of cands) {
-    if (o.kind === 'hero' || o.kind === 'minion') continue;
-    if (o.protected) continue;
-    const d = unitDistance(u, o);
-    if (d < sD) { sD = d; structure = o; }
-  }
-  if (structure && sD < (isRanged ? 14 : 10)) {
-    const cover = S.minions.some((m) => m.alive && m.team === u.team
-      && Math.hypot(m.pos.x - structure.pos.x, m.pos.z - structure.pos.z) < 14);
-    if (cover || structure.hp / structure.maxHp < 0.3) return structure;
-  }
-
-  if (minion) return minion;
-  if (heroA) return heroA;
-  return structure;
-}
-
-function skillUsable(u, sk, tgt, dist) {
-  if (!tgt) return false;
-  const t = sk.type;
-  if (t === 'dash') return dist > 2.2 && dist < (sk.dist || 6) + 2.5;
-  if (t === 'blink') return dist > 4 && dist < 14;
-  if (t === 'ring') return dist < (sk.radius || 4);
-  if (t === 'cleave') return dist < (sk.range || 3.5);
-  if (t === 'taunt') return dist < (sk.radius || 5);
-  if (t === 'shield') return u.hp / u.maxHp < 0.8;
-  if (t === 'aoeShield') return u.hp / u.maxHp < 0.85 || dist < 6;
-  if (t === 'projectile') return dist < 15 && dist > 1.5;
-  if (t === 'cone') return dist < 12;
-  if (t === 'ground' || t === 'rain') return dist < 13;
-  if (t === 'beam') return dist < 20 && dist > 3;
-  if (t === 'stealth') return u.hp / u.maxHp < 0.7 || dist < 8;
-  if (t === 'execute') return tgt.kind === 'hero' && dist < 14;
-  return false;
-}
-
-function useSkills(u, tgt, dist) {
-  if (!tgt) return;
-  if (u.aiSkillTimer > 0) return;
-  u.aiSkillTimer = 0.35 + Math.random() * 0.55;
-  const order = [3, 3, 1, 0, 2];
-  for (const i of order) {
-    const sk = u.def.skills[i];
-    if (!sk || !skillReady(u, i)) continue;
-    if (sk.type === 'shield' || sk.type === 'aoeShield' || sk.type === 'stealth') {
-      if (!skillUsable(u, sk, tgt, dist)) continue;
-    } else if (!skillUsable(u, sk, tgt, dist)) continue;
-    const aim = new THREE.Vector3(tgt.pos.x + tgt.pos.x - u.pos.x, 0, tgt.pos.z + tgt.pos.z - u.pos.z);
-    if (sk.type === 'ground' || sk.type === 'rain') aim.copy(tgt.pos);
-    if (sk.aim === 'point') aim.copy(tgt.pos);
-    castSkill(u, i, aim);
-    return;
-  }
-}
-
-export function updateHeroAI(u, dt) {
-  if (!u.alive) return;
-  u.aiSkillTimer = (u.aiSkillTimer || 0) - dt;
-  u._moveSpeed = 0;
-  if (S.over) return;
-  if (isStunned(u)) return;
-
-  // taunt forces targeting
-  const taunt = u.buffs.find((b) => b.type === 'taunt' && b.until > S.time);
-  if (taunt) {
-    const src = S.units.find((o) => o.id === taunt.source && o.alive);
-    if (src) {
-      u.target = src;
-      const d = unitDistance(u, src);
-      if (d > u.range + src.radius - 0.2) moveToward(u, src.pos.x, src.pos.z, dt);
-      else attackTarget(u, src);
-      return;
-    }
-  }
-
-  const hpRatio = u.hp / u.maxHp;
-  const base = u.homePos;
-  const distToBase = Math.hypot(u.pos.x - base.x, u.pos.z - base.z);
-  const retreating = hpRatio < (u.retreatThreshold || 0.32) && u.kind === 'hero';
-
-  if (retreating && distToBase > 5) {
-    u.target = null;
-    moveToward(u, base.x, base.z, dt, 1.05);
-    const chaser = nearestEnemy(u, 8);
-    if (chaser && u.aiSkillTimer <= 0) {
-      if (u.def.id === 'wuhen' && skillReady(u, 2)) castSkill(u, 2, new THREE.Vector3(base.x, 0, base.z));
-      else if (u.def.id === 'xuanji' && skillReady(u, 2)) castSkill(u, 2, new THREE.Vector3(base.x, 0, base.z));
-      else if (u.def.id === 'zhuyue' && skillReady(u, 2)) castSkill(u, 2, new THREE.Vector3(base.x, 0, base.z));
-    }
-    return;
-  }
-
-  u.retarget -= dt;
-  if (u.retarget <= 0 || !u.target || !u.target.alive) {
-    u.retarget = 0.4;
-    u.target = chooseTarget(u);
-  }
-
-  const tgt = u.target;
-  if (!tgt) {
-    const fl = frontLineX(u.team);
-    const goalX = u.team === 0 ? Math.min(fl + 5, 44) : Math.max(fl - 5, -44);
-    const laneZ = Math.sin(u.id * 1.7) * 1.5;
-    if (Math.abs(u.pos.x - goalX) > 1.2) moveToward(u, goalX, laneZ, dt);
-    return;
-  }
-
-  const dist = unitDistance(u, tgt);
-  const isRanged = u.range > 4;
-  const idealMin = isRanged ? u.range * 0.62 : 0.4;
-  const idealMax = u.range + tgt.radius - 0.1;
-
-  // tower diving protection
-  if (tgt.kind === 'hero') {
-    const enemyTower = S.towers.find((t) => t.team !== u.team && t.alive);
-    if (enemyTower) {
-      const tgtNearTower = Math.hypot(tgt.pos.x - enemyTower.pos.x, tgt.pos.z - enemyTower.pos.z) < enemyTower.range + 1.5;
-      const selfNearTower = Math.hypot(u.pos.x - enemyTower.pos.x, u.pos.z - enemyTower.pos.z) < enemyTower.range + 2;
-      if (tgtNearTower && selfNearTower) {
-        const cover = S.minions.some((m) => m.alive && m.team === u.team
-          && Math.hypot(m.pos.x - enemyTower.pos.x, m.pos.z - enemyTower.pos.z) < enemyTower.range + 2);
-        if (hpRatio < 0.62 || !cover) {
-          const backX = u.team === 0 ? enemyTower.pos.x - 15 : enemyTower.pos.x + 15;
-          moveToward(u, backX, u.pos.z, dt);
-          return;
-        }
+  // 治疗：自己或队友残血
+  if (u.role === '辅助') {
+    for (let i = 0; i < 4; i++) {
+      if (sk[i].type !== 'heal' || !skillReady(u, i)) continue;
+      const allyLow = S.heroes.some((h) => h.alive && h.team === u.team
+        && h.hp / h.maxHp < 0.62 && Math.hypot(h.pos.x - u.pos.x, h.pos.z - u.pos.z) < (sk[i].radius || 7));
+      if (allyLow || myHp < 0.5) {
+        castSkill(u, i, { x: u.pos.x, z: u.pos.z });
+        u.aiCastCd = 1.2;
+        return;
       }
     }
   }
 
-  if (dist > idealMax) {
-    moveToward(u, tgt.pos.x, tgt.pos.z, dt);
-    if (isRanged && dist < u.range + 6) useSkills(u, tgt, dist);
-  } else if (dist < idealMin) {
-    const dx = u.pos.x - tgt.pos.x, dz = u.pos.z - tgt.pos.z;
-    const len = Math.hypot(dx, dz) || 1;
-    moveToward(u, u.pos.x + (dx / len) * 3, u.pos.z + (dz / len) * 3, dt, 0.85);
-    attackTarget(u, tgt);
+  // 保命技能
+  if (myHp < 0.32) {
+    for (let i = 0; i < 4; i++) {
+      const t = sk[i].type;
+      if ((t === 'buff' || t === 'dash') && skillReady(u, i)) {
+        castSkill(u, i, t === 'dash'
+          ? { x: u.pos.x + (u.homePos.x - u.pos.x) * 0.4, z: u.pos.z + (u.homePos.z - u.pos.z) * 0.4 }
+          : { x: u.pos.x, z: u.pos.z });
+        u.aiCastCd = 0.8;
+        return;
+      }
+    }
+  }
+
+  // 攻击技能：从 R 到 Q 依次尝试
+  for (let i = 3; i >= 0; i--) {
+    const s = sk[i];
+    if (!skillReady(u, i)) continue;
+    if (s.type === 'heal') continue;
+    if (s.type === 'buff' && !(s.nova || myHp < 0.55)) continue;
+    const range = s.range || s.radius || 4;
+    if (i === 3) {
+      const crowd = enemiesNear(target.pos, u.team, 6).length;
+      if (tgtHp > 0.55 && crowd < 2 && d > 6) continue;
+    }
+    if (s.type === 'buff') {
+      castSkill(u, i, { x: u.pos.x, z: u.pos.z });
+      u.aiCastCd = 1.1;
+      return;
+    }
+    if (d <= range * 0.95 + (target.radius || 0)) {
+      // 稍微预判
+      const aim = {
+        x: target.pos.x + (target._moveSpeed ? Math.sin(target.facing || 0) * 1.2 : 0),
+        z: target.pos.z + (target._moveSpeed ? Math.cos(target.facing || 0) * 1.2 : 0),
+      };
+      castSkill(u, i, aim);
+      u.aiCastCd = 1.0;
+      return;
+    }
+  }
+}
+
+function retreat(u) {
+  const b = basePos(u);
+  u.aiTarget = null;
+  u.dest = { x: b.x, z: b.z };
+  u.aiState = 'retreat';
+  // 逃跑时用加速/位移
+  if (u.aiCastCd <= 0) {
+    for (let i = 0; i < 4; i++) {
+      const s = u.def.skills[i];
+      if (s.type === 'buff' && skillReady(u, i)) {
+        castSkill(u, i, { x: u.pos.x, z: u.pos.z });
+        u.aiCastCd = 1.5;
+        break;
+      }
+    }
+  }
+}
+
+function laneLogic(u) {
+  const myHp = u.hp / u.maxHp;
+  const enemies = enemiesNear(u.pos, u.team, 13).filter((e) => !isHiddenFrom(e, u));
+  const target = pickTarget(u);
+  if (target) {
+    u.aiTarget = target;
+    u.dest = null;
+    if (unitDistance(u, target) <= u.range + target.radius + 0.3) tryCast(u, target);
+    return;
+  }
+  u.aiTarget = null;
+
+  // 敌方水晶已破盾：兵线在场时全军压上
+  const enemyCrystal = S.structures.find((s) => s.kind === 'crystal' && s.team !== u.team && s.alive);
+  const mine0 = laneMinions(u, u.team, u.lane);
+  if (enemyCrystal && !enemyCrystal.shielded) {
+    const dc = unitDistance(u, enemyCrystal);
+    const enemyHeroes = heroEnemiesNear(u.pos, u.team, 12);
+    if (dc < 34 && (mine0.length > 0 || myHp > 0.62) && enemyHeroes.length < 3) {
+      u.dest = { x: enemyCrystal.pos.x, z: enemyCrystal.pos.z };
+      u.aiState = 'siege';
+      return;
+    }
+  }
+
+  // 跟兵线推进
+  const mine = mine0.filter((m) => m.alive);
+  if (mine.length) {
+    // 选择最靠近敌方基地的小兵
+    let front = mine[0], best = -1e9;
+    for (const m of mine) {
+      const score = (u.team === 0 ? -1 : 1) * (m.pos.x + m.pos.z);
+      if (score > best) { best = score; front = m; }
+    }
+    const dir = u.team === 0 ? 1 : -1;
+    u.dest = { x: front.pos.x - dir * 3.2, z: front.pos.z - dir * 3.2 };
+    u.aiState = 'push';
+    return;
+  }
+  // 没有兵线：退到己方外塔附近
+  const ot = ownTowerInLane(u);
+  if (ot) {
+    const b = basePos(u);
+    const dx = b.x - ot.pos.x, dz = b.z - ot.pos.z;
+    const d = Math.hypot(dx, dz) || 1;
+    u.dest = { x: ot.pos.x + (dx / d) * 4.5, z: ot.pos.z + (dz / d) * 4.5 };
   } else {
-    attackTarget(u, tgt);
-    // small strafe for liveliness
-    const ang = Math.atan2(u.pos.z - tgt.pos.z, u.pos.x - tgt.pos.x) + Math.PI / 2;
-    u.pos.x += Math.cos(ang) * dt * 1.4;
-    u.pos.z += Math.sin(ang) * dt * 1.4;
-    u._moveSpeed = 1.4;
+    const b = basePos(u);
+    u.dest = { x: b.x, z: b.z };
   }
-
-  useSkills(u, tgt, dist);
+  u.aiState = 'wait';
 }
 
-export function updateMinionAI(u, dt) {
-  if (!u.alive) return;
-  u._moveSpeed = 0;
-  if (S.over) return;
-  if (isStunned(u)) return;
-  u.retarget -= dt;
-  if (u.retarget <= 0 || !u.target || !u.target.alive) {
-    u.retarget = 0.35;
-    let best = null, bestD = 8.5;
-    for (const o of S.units) {
-      if (!o.alive || o.team === u.team || o.stealth) continue;
-      const d = unitDistance(u, o);
-      if (d < bestD) { bestD = d; best = o; }
-    }
-    u.target = best;
-  }
-  const tgt = u.target;
-  if (tgt) {
-    const d = unitDistance(u, tgt);
-    if (d <= u.range + tgt.radius) {
-      attackTarget(u, tgt);
-      u.yaw = Math.atan2(tgt.pos.x - u.pos.x, tgt.pos.z - u.pos.z);
-      u.model.group.rotation.y = u.yaw;
+function jungleLogic(u) {
+  // 打野：清野 → 抓人
+  if (u.inBush) { /* noop */ }
+  const camp = findNearestCamp(u);
+  if (camp) {
+    const mon = findJungleMonster(u, camp);
+    if (mon) {
+      u.aiTarget = mon;
+      u.dest = null;
+      if (unitDistance(u, mon) <= u.range + mon.radius + 0.4) tryCast(u, mon);
       return;
     }
-    if (d < 9) {
-      moveToward(u, tgt.pos.x, tgt.pos.z, dt);
-      return;
-    }
+    u.aiTarget = null;
+    u.dest = { x: camp.x, z: camp.z };
+    u.aiState = 'jungle';
+    return;
   }
-  const dir = u.team === 0 ? 1 : -1;
-  const tx = u.pos.x + dir * 10;
-  moveToward(u, tx, u.laneOffset * 0.8, dt);
-}
-
-export function updateTowerAI(u, dt) {
-  if (!u.alive || S.over) return;
-  u.atkTimer -= 0;
-  if (u.atkTimer > 0) return;
-  let best = null, bestScore = Infinity;
-  for (const o of S.units) {
-    if (!o.alive || o.team === u.team || o.stealth) continue;
-    if (unitDistance(u, o) > u.range + o.radius) continue;
-    let score = unitDistance(u, o);
-    if (o.kind === 'minion') score -= 6;
-    if (o.kind === 'hero') score += 2;
-    if (score < bestScore) { bestScore = score; best = o; }
+  // 野区清空 → 去抓最近的敌人
+  let best = null, bestD = 1e9;
+  for (const o of S.heroes) {
+    if (!o.alive || o.team === u.team) continue;
+    const d = unitDistance(u, o);
+    if (d < 45 && d < bestD) { bestD = d; best = o; }
   }
   if (best) {
-    u.yaw = Math.atan2(best.pos.x - u.pos.x, best.pos.z - u.pos.z);
-    attackTarget(u, best);
-    if (u.model && u.model.core) u.model.core.rotation.y += 2 * dt;
+    u.aiTarget = best;
+    u.dest = null;
+    if (unitDistance(u, best) <= u.range + best.radius + 0.3) tryCast(u, best);
+  } else {
+    laneLogic(u);
   }
+}
+
+function supportLogic(u) {
+  // 跟随队友 + 治疗
+  let ally = null, bestD = 1e9;
+  for (const h of S.heroes) {
+    if (!h.alive || h.team !== u.team || h === u) continue;
+    const d = unitDistance(u, h);
+    if (d < bestD) { bestD = d; ally = h; }
+  }
+  const target = pickTarget(u);
+  if (target && unitDistance(u, target) < 13) {
+    u.aiTarget = target;
+    u.dest = null;
+    if (unitDistance(u, target) <= u.range + target.radius + 0.3) tryCast(u, target);
+    return;
+  }
+  u.aiTarget = null;
+  if (ally) {
+    const d = unitDistance(u, ally);
+    const b = basePos(u);
+    const dx = ally.pos.x - b.x, dz = ally.pos.z - b.z;
+    const len = Math.hypot(dx, dz) || 1;
+    u.dest = d > 7
+      ? { x: ally.pos.x - (dx / len) * 4, z: ally.pos.z - (dz / len) * 4 }
+      : { x: u.pos.x, z: u.pos.z };
+    u.aiState = 'support';
+  } else {
+    laneLogic(u);
+  }
+}
+
+function updateHeroAI(u, dt) {
+  if (!u.alive || u.isPlayer) return;
+  u.aiCastCd = Math.max(0, (u.aiCastCd || 0) - dt);
+  u.aiTimer -= dt;
+
+  const myHp = u.hp / u.maxHp;
+  const b = basePos(u);
+  const atBase = Math.hypot(u.pos.x - b.x, u.pos.z - b.z) < 11;
+
+  // 回城补给
+  if (myHp < 0.27 && !atBase) { retreat(u); return; }
+  if (atBase) {
+    if (myHp > 0.85) u.aiState = 'lane';
+    else { u.dest = null; u.aiTarget = null; u._moveSpeed = 0; return; }
+  }
+  if (u.aiState === 'retreat' && myHp < 0.9 && !atBase) { retreat(u); return; }
+  if (u.aiState === 'retreat' && myHp > 0.75) u.aiState = 'lane';
+
+  // 受到攻击优先反击
+  if (u.lastHitBy && u.lastHitT > 0 && u.lastHitBy.alive && unitDistance(u, u.lastHitBy) < 12) {
+    u.aiTarget = u.lastHitBy;
+    u.dest = null;
+    if (unitDistance(u, u.lastHitBy) <= u.range + u.lastHitBy.radius + 0.3) tryCast(u, u.lastHitBy);
+    u.lastHitT = Math.max(0, u.lastHitT - dt);
+    return;
+  }
+
+  // 决策节流
+  if (u.aiTimer > 0) {
+    if (u.aiTarget && u.aiTarget.alive) tryCast(u, u.aiTarget);
+    return;
+  }
+  u.aiTimer = 0.35 + Math.random() * 0.3;
+
+  // 残血敌人追杀
+  const lowEnemy = heroEnemiesNear(u.pos, u.team, 10).find((h) => h.hp / h.maxHp < 0.25);
+  if (lowEnemy && myHp > 0.5 && !isHiddenFrom(lowEnemy, u)) {
+    u.aiTarget = lowEnemy;
+    u.dest = null;
+    if (unitDistance(u, lowEnemy) <= u.range + lowEnemy.radius) tryCast(u, lowEnemy);
+    return;
+  }
+
+  if (u.role === '辅助') supportLogic(u);
+  else if (u.role === '刺客' || u.lane === 'jungle') jungleLogic(u);
+  else laneLogic(u);
+}
+
+export function updateAI(dt) {
+  for (const u of S.heroes) {
+    if (u.isPlayer || !u.alive) continue;
+    updateHeroAI(u, dt);
+  }
+}
+
+export function assignLane(hero, team, used) {
+  const map = { 战士: 'top', 坦克: 'top', 法师: 'mid', 射手: 'bot', 辅助: 'bot', 刺客: 'jungle' };
+  let lane = map[hero.role] || 'mid';
+  const cap = { top: 2, mid: 1, bot: 2, jungle: 1 };
+  const count = (l) => used.filter((x) => x === l).length;
+  if (count(lane) >= cap[lane]) {
+    const order = ['top', 'bot', 'mid', 'jungle'];
+    lane = order.find((l) => count(l) < cap[l]) || 'top';
+  }
+  used.push(lane);
+  return lane;
 }

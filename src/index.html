@@ -1,121 +1,166 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>王者峡谷 · 峡谷对决</title>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+<title>王者峡谷 · 5V5</title>
 <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-<div id="app">
 
-  <!-- ============ 选将界面 ============ -->
-  <section id="select-screen">
-    <div class="sel-bg"></div>
-    <div class="sel-rays"></div>
-    <header class="sel-head">
-      <div class="logo">
-        <span class="logo-cn">王者峡谷</span>
-        <span class="logo-en">HONOR&nbsp;ARENA</span>
-      </div>
-      <div class="sel-sub">5 位英雄 · 你 1 人 · 其余皆为 NPC · 三线中路对决</div>
-    </header>
-
-    <div class="hero-grid" id="hero-grid"></div>
-
-    <footer class="sel-foot">
-      <div class="hero-detail" id="hero-detail">
-        <div class="detail-empty">选择你的英雄</div>
-      </div>
-      <div class="sel-actions">
-        <div class="team-preview" id="team-preview"></div>
-        <button id="start-btn" disabled><span>进入战场</span><i>ENTER THE ARENA</i></button>
-      </div>
-    </footer>
-  </section>
-
-  <!-- ============ 游戏界面 ============ -->
-  <section id="game-screen" class="hidden">
-    <canvas id="gl"></canvas>
-    <canvas id="overlay"></canvas>
-
-    <div id="hud">
-      <div class="top-bar">
-        <div class="score blue"><span class="s-label">蓝方</span><b id="score-blue">0</b></div>
-        <div class="timer" id="timer">00:00</div>
-        <div class="score red"><b id="score-red">0</b><span class="s-label">红方</span></div>
-      </div>
-
-      <div class="player-card">
-        <div class="p-portrait"><img id="p-portrait" src="" alt="" /></div>
-        <div class="p-info">
-          <div class="p-name-row">
-            <span id="p-name">—</span>
-            <span class="p-role" id="p-role">—</span>
-            <span class="p-level" id="p-level">1</span>
-          </div>
-          <div class="bar hp"><i id="p-hp-fill"></i><i id="p-shield-fill"></i><span id="p-hp-text">0/0</span></div>
-          <div class="bar mp"><i id="p-mp-fill"></i><span id="p-mp-text">0/0</span></div>
-          <div class="p-xp"><i id="p-xp-fill"></i></div>
-        </div>
-      </div>
-
-      <div class="minimap-wrap">
-        <canvas id="minimap" width="300" height="190"></canvas>
-        <div class="mm-title">峡谷地图</div>
-        <button id="audio-btn" class="audio-btn">音效 开</button>
-      </div>
-
-      <div class="feed" id="feed"></div>
-
-      <div class="objective" id="objective">
-        <div class="obj-row"><span class="dot blue"></span>敌方防御塔 <b id="obj-blue">存活</b></div>
-        <div class="obj-row"><span class="dot red"></span>我方防御塔 <b id="obj-red">存活</b></div>
-      </div>
-
-      <div class="announce" id="announce"></div>
-
-      <div class="skill-bar" id="skill-bar"></div>
-
-      <div class="hint">
-        <span><b>WASD</b> 移动</span>
-        <span><b>鼠标</b> 瞄准</span>
-        <span><b>左键</b> 锁定目标</span>
-        <span><b>Q W E R</b> 技能</span>
-        <span><b>B</b> 回城</span>
-        <span><b>Esc</b> 暂停</span>
-      </div>
-
-      <div class="respawn" id="respawn"></div>
-    </div>
-
-    <div id="pause-overlay" class="hidden">
-      <div class="pause-card">
-        <h2>暂停</h2>
-        <p>按 <b>Esc</b> 继续战斗</p>
-        <div class="pause-keys">
-          <div><b>WASD</b><span>移动</span></div>
-          <div><b>鼠标左键</b><span>锁定敌人</span></div>
-          <div><b>Q / W / E</b><span>三个主动技能</span></div>
-          <div><b>R</b><span>终极技能</span></div>
-          <div><b>B</b><span>回城（4 秒引导）</span></div>
-          <div><b>空格</b><span>普攻最近敌人</span></div>
-        </div>
-        <div class="pause-tip">目标：摧毁红方水晶。先拆掉防御塔，水晶护盾才会消失。</div>
-      </div>
-    </div>
-
-    <div id="result-overlay" class="hidden">
-      <div class="result-card">
-        <div class="result-title" id="result-title">胜利</div>
-        <div class="result-sub" id="result-sub"></div>
-        <div class="result-stats" id="result-stats"></div>
-        <button id="again-btn">再来一局</button>
-      </div>
-    </div>
-  </section>
-
+<div id="loading">
+  <div class="ink-ring"></div>
+  <div class="load-title">王者峡谷</div>
+  <div class="load-sub">正在唤醒峡谷…</div>
 </div>
+
+<!-- 选将界面 -->
+<div id="select" class="screen hidden">
+  <img id="sel-bg" src="assets/ui/select_bg_p.jpg" alt="" />
+  <div class="sel-vignette"></div>
+  <canvas id="sel-petals"></canvas>
+
+  <header class="sel-head">
+    <div class="brand">
+      <div class="brand-seal">王</div>
+      <div class="brand-text">
+        <h1>王者峡谷</h1>
+        <p>HONOR OF THE CANYON · 5V5</p>
+      </div>
+    </div>
+    <div class="sel-head-right">
+      <button id="btn-sound" class="ghost-btn" title="音效">音效 开</button>
+      <div class="sel-mode">5V5 王者峡谷 · 单人匹配 9 AI</div>
+    </div>
+  </header>
+
+  <main class="sel-main">
+    <section class="grid-panel">
+      <div class="panel-title"><span>选择英雄</span><em>CHOOSE YOUR HERO</em></div>
+      <div id="hero-grid" class="hero-grid"></div>
+      <div class="team-preview">
+        <div class="tp-side">
+          <span class="tp-label blue">我方</span>
+          <div id="tp-allies" class="tp-list"></div>
+        </div>
+        <div class="tp-vs">VS</div>
+        <div class="tp-side">
+          <span class="tp-label red">敌方</span>
+          <div id="tp-enemies" class="tp-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <aside id="hero-detail" class="detail-panel">
+      <div class="detail-art">
+        <img id="sel-portrait" src="assets/heroes/changfeng_p.jpg" alt="" />
+        <div class="art-shade"></div>
+        <div class="detail-name">
+          <h2 id="sel-name">长风</h2>
+          <p id="sel-title">青锋剑客</p>
+        </div>
+        <div id="sel-role" class="role-tag">战士</div>
+      </div>
+      <div class="detail-body">
+        <p id="sel-desc" class="detail-desc">剑气纵横三万里。</p>
+        <div id="sel-stats" class="stat-row"></div>
+        <div class="skill-title">技能</div>
+        <div id="sel-skills" class="sel-skills"></div>
+        <button id="btn-start" class="start-btn">
+          <span class="start-glow"></span>
+          <b>开始对局</b>
+          <i>ENTER THE CANYON</i>
+        </button>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="sel-foot">
+    <span>WASD 移动</span><span>鼠标瞄准</span><span>QWER 技能</span><span>空格 普攻</span><span>B 回城</span><span>ESC 暂停</span>
+  </footer>
+</div>
+
+<!-- 游戏界面 -->
+<div id="game" class="screen hidden">
+  <canvas id="gl"></canvas>
+  <div id="world-text"></div>
+  <div id="unit-bars"></div>
+
+  <div id="topbar">
+    <div class="sb-team blue">
+      <div id="sb-blue" class="sb-avatars"></div>
+      <div class="sb-score" id="score-blue">0</div>
+    </div>
+    <div class="sb-mid">
+      <div class="sb-time" id="game-timer">00:00</div>
+      <div class="sb-obj" id="obj-info">水晶护盾</div>
+    </div>
+    <div class="sb-team red">
+      <div class="sb-score" id="score-red">0</div>
+      <div id="sb-red" class="sb-avatars"></div>
+    </div>
+  </div>
+
+  <div id="feed"></div>
+  <div id="announce"></div>
+
+  <div id="minimap-wrap">
+    <div class="mm-title">峡谷 · 战术地图</div>
+    <canvas id="minimap" width="232" height="232"></canvas>
+  </div>
+
+  <div id="player-panel">
+    <div class="pp-portrait">
+      <img id="pp-portrait-img" src="assets/heroes/changfeng_p.jpg" alt="" />
+      <span id="pp-level" class="pp-level">1</span>
+    </div>
+    <div class="pp-info">
+      <div class="pp-name" id="pp-name">长风</div>
+      <div class="bar hp"><i id="pp-hp"></i><span id="pp-hp-text">2350 / 2350</span></div>
+      <div class="bar mp"><i id="pp-mp"></i><span id="pp-mp-text">420 / 420</span></div>
+      <div class="pp-xp"><i id="pp-xp"></i></div>
+    </div>
+  </div>
+
+  <div id="skills">
+    <div class="skill-btn" data-i="0"><div class="sk-icon"></div><div class="sk-cd"></div><div class="sk-txt"></div><div class="sk-key">Q</div></div>
+    <div class="skill-btn" data-i="1"><div class="sk-icon"></div><div class="sk-cd"></div><div class="sk-txt"></div><div class="sk-key">W</div></div>
+    <div class="skill-btn" data-i="2"><div class="sk-icon"></div><div class="sk-cd"></div><div class="sk-txt"></div><div class="sk-key">E</div></div>
+    <div class="skill-btn ult" data-i="3"><div class="sk-icon"></div><div class="sk-cd"></div><div class="sk-txt"></div><div class="sk-key">R</div></div>
+  </div>
+
+  <div id="quick-actions">
+    <div class="qa" id="qa-recall"><b>B</b><span>回城</span></div>
+    <div class="qa" id="qa-attack"><b>空格</b><span>普攻</span></div>
+  </div>
+
+  <div id="controls-hint">WASD 移动 · 鼠标瞄准 · QWER 技能 · 空格 普攻 · B 回城 · ESC 暂停</div>
+
+  <div id="death-overlay" class="hidden">
+    <div class="death-title">阵 亡</div>
+    <div class="death-sub">复活倒计时 <b id="respawn-timer">10</b> s</div>
+  </div>
+
+  <div id="pause-overlay" class="hidden">
+    <div class="pause-card">
+      <h2>暂 停</h2>
+      <p>峡谷的时光在此凝滞</p>
+      <button id="btn-resume" class="start-btn small"><b>继续对局</b></button>
+      <button id="btn-restart-pause" class="ghost-btn wide">重新开始</button>
+    </div>
+  </div>
+
+  <div id="result-overlay" class="hidden">
+    <div class="result-card">
+      <div class="result-seal" id="result-seal">胜</div>
+      <h2 id="result-title">胜利</h2>
+      <p id="result-sub">敌方水晶已被摧毁</p>
+      <div id="result-stats" class="result-stats"></div>
+      <button id="btn-restart" class="start-btn"><b>再战一局</b><i>PLAY AGAIN</i></button>
+    </div>
+  </div>
+</div>
+
 <script src="game.js"></script>
 </body>
 </html>
