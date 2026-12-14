@@ -8,7 +8,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { S } from './state.js';
 import { HEROES, MAP, TEAM_COLOR } from './data.js';
 import { createWorld, updateWorld, inBush } from './world.js';
-import { initFX, updateFX, ringPulse, spawnParticles } from './fx.js';
+import { initFX, updateFX, ringPulse, spawnParticles, addSlash } from './fx.js';
 import {
   spawnHero, spawnMinion, spawnTower, spawnCrystal, spawnCamp, spawnBoss,
   updateUnits, updateCamps, cleanupUnits, nearestEnemy, attackTarget, isStunned,
@@ -29,6 +29,7 @@ const raycaster = new THREE.Raycaster();
 const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const mouseNdc = new THREE.Vector2();
 const tmp = new THREE.Vector3();
+const camFwd = new THREE.Vector3();
 const camTarget = new THREE.Vector3();
 const camDesired = new THREE.Vector3();
 const introFrom = new THREE.Vector3();
@@ -40,17 +41,41 @@ let introT = 0;
 let lowFpsTime = 0;
 let frames = 0, fpsAcc = 0;
 let started = false;
+let skillClickBlockUntil = 0;
 
 const canvasEl = () => document.getElementById('gl');
+
+// ---------------- 设备与触屏 ----------------
+const IS_TOUCH = window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+const IS_PHONE = IS_TOUCH;
+const MAX_PR = IS_PHONE ? 1.3 : 1.6;
+const CAM_Y = IS_PHONE ? 19.6 : 21.6;
+const CAM_Z = IS_PHONE ? 18.0 : 19.6;
+
+if (IS_TOUCH) document.documentElement.classList.add('touch');
+S.mobile = IS_PHONE;
+
+const touch = {
+  joy: { x: 0, z: 0, active: false, id: null, cx: 0, cy: 0, max: 44 },
+  aim: {
+    active: false, id: null, i: -1, moved: false, sx: 0, sy: 0,
+    x: 0, z: 0, range: 6, radius: 3, btn: null, selfCentered: false,
+    dirX: 0, dirZ: 1, reach: 4,
+  },
+};
+
+function haptic(ms = 8) {
+  if (IS_PHONE && navigator.vibrate) { try { navigator.vibrate(ms); } catch (e) {} }
+}
 
 function boot() {
   renderer = new THREE.WebGLRenderer({
     canvas: canvasEl(), antialias: true, powerPreference: 'high-performance', alpha: false,
   });
-  renderer.setPixelRatio(Math.min(1.6, window.devicePixelRatio || 1));
+  renderer.setPixelRatio(Math.min(MAX_PR, window.devicePixelRatio || 1));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = IS_PHONE ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -62,13 +87,16 @@ function boot() {
   camera.lookAt(0, 0, 0);
   S.camera = camera;
 
-  S.world = createWorld(scene);
+  S.world = createWorld(scene, { mobile: IS_PHONE });
   initFX(scene);
   clock = new THREE.Clock();
 
   composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
-  bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.2, 0.5, 1.15);
+  bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(window.innerWidth * (IS_PHONE ? 0.5 : 1), window.innerHeight * (IS_PHONE ? 0.5 : 1)),
+    0.2, 0.5, 1.15,
+  );
   composer.addPass(bloomPass);
   composer.addPass(new ShaderPass({
     uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uAspect: { value: 1 } },
@@ -108,12 +136,27 @@ function boot() {
   aimRing.visible = false;
   scene.add(aimRing);
 
-  window.addEventListener('resize', onResize);
+  window.addEventListener('resize', onResizeSoon);
+  window.addEventListener('orientationchange', onResizeSoon);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', onResizeSoon);
+  const portraitMq = window.matchMedia('(orientation: portrait)');
+  const onOrientation = () => {
+    onResizeSoon();
+    if (IS_TOUCH && portraitMq.matches && started && !S.paused && !S.over) {
+      S.paused = true;
+      togglePause(true);
+      resetJoystick();
+    }
+  };
+  if (portraitMq.addEventListener) portraitMq.addEventListener('change', onOrientation);
+  else if (portraitMq.addListener) portraitMq.addListener(onOrientation);
   bindInput();
 
   S.hud = { addFeed, announce, showResult, onRecall: () => startRecall(S.player) };
   window.__S = S;
   window.__HUD = HUD;
+  window.__touch = touch;
+  window.__aimRing = aimRing;
   window.__step = (n, dt = 0.033) => { for (let i = 0; i < n; i++) tick(dt); };
   window.__sim = (n, dt = 0.05) => { for (let i = 0; i < n; i++) simulate(dt); };
 
@@ -125,6 +168,7 @@ function boot() {
   };
   initSelect((id) => startGame(id));
   HUD.onSkill = (i) => {
+    if (performance.now() < skillClickBlockUntil) return;
     if (!S.player || !S.player.alive) return;
     doCast(S.player, i);
   };
@@ -146,6 +190,41 @@ function onResize() {
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
   if (composer) composer.setSize(window.innerWidth, window.innerHeight);
+  if (bloomPass) {
+    bloomPass.setSize(
+      window.innerWidth * (IS_PHONE ? 0.5 : 1),
+      window.innerHeight * (IS_PHONE ? 0.5 : 1),
+    );
+  }
+  if (IS_TOUCH && started && !S.paused && !S.over && window.innerHeight > window.innerWidth) {
+    S.paused = true;
+    togglePause(true);
+    resetJoystick();
+  }
+}
+
+let resizeTimer = 0;
+function onResizeSoon() {
+  onResize();
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(onResize, 260);
+}
+
+function enterImmersive() {
+  if (!IS_TOUCH) return;
+  try {
+    const el = document.documentElement;
+    if (!document.fullscreenElement && el.requestFullscreen) {
+      const p = el.requestFullscreen({ navigationUI: 'hide' });
+      if (p && p.catch) p.catch(() => {});
+    }
+  } catch (e) {}
+  try {
+    if (screen.orientation && screen.orientation.lock) {
+      const p = screen.orientation.lock('landscape');
+      if (p && p.catch) p.catch(() => {});
+    }
+  } catch (e) {}
 }
 
 // ---------------- 输入 ----------------
@@ -159,6 +238,7 @@ function bindInput() {
       if (S.over) return;
       S.paused = !S.paused;
       togglePause(S.paused);
+      resetJoystick();
       return;
     }
     if (S.paused || S.over) return;
@@ -172,48 +252,269 @@ function bindInput() {
     if (k === 'b') startRecall(p);
   });
   window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
-  window.addEventListener('blur', () => keys.clear());
+  window.addEventListener('blur', () => { keys.clear(); resetJoystick(); });
 
   window.addEventListener('mousemove', (e) => {
+    if (IS_TOUCH) return;
     mouseNdc.x = (e.clientX / window.innerWidth) * 2 - 1;
     mouseNdc.y = -(e.clientY / window.innerHeight) * 2 + 1;
   });
   window.addEventListener('mousedown', (e) => {
-    if (e.button !== 0 || !started || S.paused || S.over) return;
-    if (e.target.closest && e.target.closest('#skills,#minimap-wrap,#player-panel,#topbar,#quick-actions')) return;
-    pickTarget();
+    if (IS_TOUCH || e.button !== 0 || !started || S.paused || S.over) return;
+    if (e.target.closest && e.target.closest('#skills,#minimap-wrap,#player-panel,#topbar,#quick-actions,#btn-pause')) return;
+    pickTarget(e.clientX, e.clientY);
   });
+  window.addEventListener('pointerdown', (e) => {
+    if (!IS_TOUCH || e.pointerType === 'mouse' || !started || S.paused || S.over) return;
+    if (e.target.closest && e.target.closest('#skills,#minimap-wrap,#player-panel,#topbar,#quick-actions,#btn-pause,#joystick')) return;
+    if (e.clientX > window.innerWidth - 280 && e.clientY > window.innerHeight - 230) return;
+    pickTarget(e.clientX, e.clientY);
+  }, { passive: true });
   window.addEventListener('contextmenu', (e) => e.preventDefault());
+  window.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
+  document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
+
+  bindJoystick();
+  bindSkillTouch();
 }
 
-function updateMouseWorld() {
-  raycaster.setFromCamera(mouseNdc, camera);
-  const p = new THREE.Vector3();
-  if (raycaster.ray.intersectPlane(groundPlane, p)) {
-    S.mouseWorld.x = p.x;
-    S.mouseWorld.z = p.z;
+// ---------------- 触屏：摇杆 ----------------
+function bindJoystick() {
+  const base = document.getElementById('joystick');
+  const knob = document.getElementById('js-knob');
+  if (!base || !knob) return;
+
+  const apply = (clientX, clientY) => {
+    let dx = clientX - touch.joy.cx;
+    let dy = clientY - touch.joy.cy;
+    const len = Math.hypot(dx, dy);
+    const max = touch.joy.max;
+    if (len > max) { dx = (dx / len) * max; dy = (dy / len) * max; }
+    knob.style.transform = `translate3d(${dx}px,${dy}px,0)`;
+    const nx = dx / max, ny = dy / max;
+    const m = Math.hypot(nx, ny);
+    if (m < 0.16) {
+      touch.joy.x = 0; touch.joy.z = 0;
+    } else {
+      touch.joy.x = nx; touch.joy.z = ny;
+    }
+  };
+
+  base.addEventListener('pointerdown', (e) => {
+    if (!started || S.paused || S.over) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const r = base.getBoundingClientRect();
+    touch.joy.cx = r.left + r.width / 2;
+    touch.joy.cy = r.top + r.height / 2;
+    touch.joy.max = r.width * 0.32;
+    touch.joy.id = e.pointerId;
+    touch.joy.active = true;
+    try { base.setPointerCapture(e.pointerId); } catch (err) {}
+    apply(e.clientX, e.clientY);
+  }, { passive: false });
+
+  base.addEventListener('pointermove', (e) => {
+    if (touch.joy.id !== e.pointerId) return;
+    e.preventDefault();
+    apply(e.clientX, e.clientY);
+  }, { passive: false });
+
+  const end = (e) => {
+    if (touch.joy.id !== e.pointerId) return;
+    touch.joy.id = null;
+    touch.joy.active = false;
+    touch.joy.x = 0; touch.joy.z = 0;
+    knob.style.transform = 'translate3d(0,0,0)';
+  };
+  base.addEventListener('pointerup', end);
+  base.addEventListener('pointercancel', end);
+}
+
+function resetJoystick() {
+  touch.joy.id = null;
+  touch.joy.active = false;
+  touch.joy.x = 0; touch.joy.z = 0;
+  const knob = document.getElementById('js-knob');
+  if (knob) knob.style.transform = 'translate3d(0,0,0)';
+}
+
+// ---------------- 触屏：技能拖动瞄准 ----------------
+function bindSkillTouch() {
+  document.querySelectorAll('#skills .skill-btn').forEach((btn) => {
+    btn.addEventListener('pointerdown', (e) => {
+      if (!IS_TOUCH || !started || S.paused || S.over) return;
+      const p = S.player;
+      if (!p || !p.alive) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const i = +btn.dataset.i;
+      const sk = p.def.skills[i];
+      if (!sk) return;
+      const a = touch.aim;
+      a.active = true;
+      a.id = e.pointerId;
+      a.i = i;
+      a.btn = btn;
+      a.moved = false;
+      a.sx = e.clientX;
+      a.sy = e.clientY;
+      a.range = sk.range || Math.max(4, (sk.radius || 3) * 1.6);
+      a.radius = Math.max(2, sk.radius || 2.6);
+      a.selfCentered = !sk.range && ['nova', 'zone', 'buff', 'heal'].includes(sk.type);
+      a.x = p.pos.x + Math.sin(p.facing || 0) * a.range * 0.7;
+      a.z = p.pos.z + Math.cos(p.facing || 0) * a.range * 0.7;
+      btn.classList.add('aiming');
+      try { btn.setPointerCapture(e.pointerId); } catch (err) {}
+      updateAimDrag(e.clientX, e.clientY);
+    }, { passive: false });
+
+    btn.addEventListener('pointermove', (e) => {
+      if (touch.aim.id !== e.pointerId) return;
+      e.preventDefault();
+      updateAimDrag(e.clientX, e.clientY);
+    }, { passive: false });
+
+    const finish = (e) => {
+      const a = touch.aim;
+      if (a.id !== e.pointerId) return;
+      const i = a.i;
+      if (a.btn) a.btn.classList.remove('aiming');
+      a.active = false; a.id = null; a.btn = null;
+      const p = S.player;
+      if (!p || !p.alive || S.paused || S.over) return;
+      if (a.selfCentered) { a.x = p.pos.x; a.z = p.pos.z; }
+      else if (!a.moved) autoAimFor(p, i);
+      else { a.x = p.pos.x + a.dirX * a.reach; a.z = p.pos.z + a.dirZ * a.reach; }
+      const point = { x: a.x, z: a.z };
+      const ok = castSkill(p, i, point);
+      skillClickBlockUntil = performance.now() + 600;
+      if (ok) {
+        const el = document.querySelector(`#skills .skill-btn[data-i="${i}"]`);
+        if (el) { el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
+        haptic(10);
+      }
+    };
+    const cancel = () => {
+      const a = touch.aim;
+      if (a.btn) a.btn.classList.remove('aiming');
+      a.active = false; a.id = null; a.btn = null;
+      skillClickBlockUntil = performance.now() + 600;
+    };
+    btn.addEventListener('pointerup', finish);
+    btn.addEventListener('pointercancel', cancel);
+  });
+}
+
+function updateAimDrag(cx, cy) {
+  const a = touch.aim;
+  const p = S.player;
+  if (!p) return;
+  if (a.selfCentered) {
+    a.x = p.pos.x;
+    a.z = p.pos.z;
+    return;
+  }
+  const dx = cx - a.sx;
+  const dy = cy - a.sy;
+  const dist = Math.hypot(dx, dy);
+  if (dist > 7) a.moved = true;
+  if (!a.moved) { autoAimFor(p, a.i); return; }
+
+  const right = tmp.setFromMatrixColumn(camera.matrixWorld, 0);
+  camera.getWorldDirection(camFwd);
+  let wx = right.x * dx - camFwd.x * dy;
+  let wz = right.z * dx - camFwd.z * dy;
+  const l = Math.hypot(wx, wz) || 1;
+  wx /= l; wz /= l;
+  const t = Math.min(1, dist / 120);
+  const reach = a.range * (0.4 + 0.6 * t);
+  a.dirX = wx;
+  a.dirZ = wz;
+  a.reach = reach;
+  a.x = p.pos.x + wx * reach;
+  a.z = p.pos.z + wz * reach;
+}
+
+function autoAimFor(p, i) {
+  const a = touch.aim;
+  const sk = p.def.skills[i];
+  const range = Math.max(6, (sk && (sk.range || sk.radius * 1.6)) || 8);
+  const t = nearestEnemy(p, range + 2.5);
+  let tx, tz;
+  if (t) {
+    tx = t.pos.x; tz = t.pos.z;
+  } else {
+    const yaw = p.facing || 0;
+    tx = p.pos.x + Math.sin(yaw) * range * 0.75;
+    tz = p.pos.z + Math.cos(yaw) * range * 0.75;
+  }
+  const dx = tx - p.pos.x, dz = tz - p.pos.z;
+  const d = Math.hypot(dx, dz) || 1;
+  a.dirX = dx / d;
+  a.dirZ = dz / d;
+  a.reach = Math.min(range, d);
+  a.x = tx;
+  a.z = tz;
+}
+
+function updateAimWorld() {
+  if (!IS_TOUCH) {
+    raycaster.setFromCamera(mouseNdc, camera);
+    const p = new THREE.Vector3();
+    if (raycaster.ray.intersectPlane(groundPlane, p)) {
+      S.mouseWorld.x = p.x;
+      S.mouseWorld.z = p.z;
+    }
+    return;
+  }
+  const p = S.player;
+  if (!p) return;
+  if (touch.aim.active) {
+    S.mouseWorld.x = touch.aim.x;
+    S.mouseWorld.z = touch.aim.z;
+    return;
+  }
+  const jm = Math.hypot(touch.joy.x, touch.joy.z);
+  if (jm > 0.18) {
+    S.mouseWorld.x = p.pos.x + (touch.joy.x / jm) * 8;
+    S.mouseWorld.z = p.pos.z + (touch.joy.z / jm) * 8;
+    return;
+  }
+  if (p.manualTarget && p.manualTarget.alive) {
+    S.mouseWorld.x = p.manualTarget.pos.x;
+    S.mouseWorld.z = p.manualTarget.pos.z;
+    return;
+  }
+  const t = nearestEnemy(p, 12);
+  if (t) {
+    S.mouseWorld.x = t.pos.x;
+    S.mouseWorld.z = t.pos.z;
+  } else {
+    const yaw = p.facing || 0;
+    S.mouseWorld.x = p.pos.x + Math.sin(yaw) * 8;
+    S.mouseWorld.z = p.pos.z + Math.cos(yaw) * 8;
   }
 }
 
-function pickTarget() {
+function pickTarget(cx, cy) {
   const p = S.player;
   if (!p || !p.alive) return;
-  let best = null, bestD = 60;
+  let best = null, bestD = IS_TOUCH ? 78 : 60;
   for (const o of S.units) {
     if (!o.alive || o.team === p.team) continue;
     tmp.set(o.pos.x, o.kind === 'tower' ? 4.5 : 1.5, o.pos.z).project(camera);
     if (tmp.z > 1) continue;
     const sx = (tmp.x * 0.5 + 0.5) * window.innerWidth;
     const sy = (-tmp.y * 0.5 + 0.5) * window.innerHeight;
-    const mx = (mouseNdc.x * 0.5 + 0.5) * window.innerWidth;
-    const my = (-mouseNdc.y * 0.5 + 0.5) * window.innerHeight;
-    const d = Math.hypot(sx - mx, sy - my);
+    const d = Math.hypot(sx - cx, sy - cy);
     if (d < bestD) { bestD = d; best = o; }
   }
   p.manualTarget = best;
   if (best) {
     ringPulse(best.pos, { color: 0xff8a6a, radius: 2.4, duration: 0.5, opacity: 0.9 });
     faceTo(p, best.pos);
+    if (IS_TOUCH) haptic(6);
   }
 }
 
@@ -221,16 +522,25 @@ function manualAttack() {
   const p = S.player;
   if (!p || !p.alive) return;
   const t = p.manualTarget && p.manualTarget.alive ? p.manualTarget : nearestEnemy(p, p.range + 3);
-  if (t) attackTarget(p, t);
+  if (t) {
+    attackTarget(p, t);
+  } else if (p.atkTimer <= 0 && !isStunned(p)) {
+    p.atkTimer = 0.22;
+    p.anim.atk = 0.3;
+    addSlash(p.pos, p.facing, p.def.accent || 0xffffff, { radius: p.range > 3 ? 2.8 : 2.2, duration: 0.2 });
+    SFX.cast('slash');
+  }
 }
 
-function doCast(p, i) {
+function doCast(p, i, point) {
   const sk = p.def.skills[i];
   if (!sk) return;
-  const ok = castSkill(p, i, { x: S.mouseWorld.x, z: S.mouseWorld.z });
+  const target = point || S.mouseWorld;
+  const ok = castSkill(p, i, { x: target.x, z: target.z });
   if (ok) {
     const el = document.querySelector(`#skills .skill-btn[data-i="${i}"]`);
     if (el) { el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
+    haptic(8);
   }
 }
 
@@ -245,6 +555,8 @@ function startRecall(p) {
 // ---------------- 开局 ----------------
 function startGame(heroId) {
   initAudio();
+  enterImmersive();
+  resetJoystick();
   started = true;
   S.started = true;
   S.time = 0;
@@ -297,6 +609,7 @@ function startGame(heroId) {
   clock.start();
   announce('欢迎来到王者峡谷', 1800);
   setTimeout(() => announce('5V5 · 全军出击', 2200), 1200);
+  if (IS_TOUCH) setTimeout(() => announce('左侧摇杆移动 · 拖动技能瞄准', 2800), 3000);
   checkLowFps();
   requestAnimationFrame(loop);
 }
@@ -333,7 +646,7 @@ function simulate(dt) {
   if (S.paused || S.over) return;
   S.time += dt;
   updateWorld(dt);
-  updateMouseWorld();
+  updateAimWorld();
   updatePlayer(dt);
   updateAI(dt);
   updateUnits(dt);
@@ -355,6 +668,11 @@ function simulate(dt) {
 }
 
 function tick(dt) {
+  if (IS_TOUCH && started && !S.paused && !S.over && window.innerHeight > window.innerWidth) {
+    S.paused = true;
+    togglePause(true);
+    resetJoystick();
+  }
   simulate(dt);
 
   // 相机微抖
@@ -378,7 +696,7 @@ function tick(dt) {
       lowFpsTime += 2;
       if (lowFpsTime >= 6) {
         S.lowFx = true;
-        renderer.setPixelRatio(1);
+        renderer.setPixelRatio(IS_PHONE ? 0.85 : 1);
         composer.setSize(window.innerWidth, window.innerHeight);
       }
     } else if (S.fps > 52) {
@@ -396,8 +714,9 @@ function updatePlayer(dt) {
   if (!p || !p.alive) { recallT = 0; return; }
 
   if (recallT > 0) {
-    const moving = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].some((k) => keys.has(k));
-    if (moving || p.lastHitT > 4) { recallT = 0; p.recallT = 0; announce('回城被打断', 900); }
+    const movingKeys = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].some((k) => keys.has(k));
+    const stick = Math.hypot(touch.joy.x, touch.joy.z) > 0.2;
+    if (movingKeys || stick || p.lastHitT > 4) { recallT = 0; p.recallT = 0; announce('回城被打断', 900); }
     else {
       recallT -= dt;
       if (recallT <= 0) {
@@ -418,14 +737,16 @@ function updatePlayer(dt) {
   if (keys.has('s') || keys.has('arrowdown')) dz += 1;
   if (keys.has('a') || keys.has('arrowleft')) dx -= 1;
   if (keys.has('d') || keys.has('arrowright')) dx += 1;
-  if (dx || dz) {
-    const len = Math.hypot(dx, dz);
+  if (IS_TOUCH) { dx += touch.joy.x; dz += touch.joy.z; }
+  const len = Math.hypot(dx, dz);
+  if (len > 0.02) {
+    const mag = Math.min(1, len);
     const sp = moveSpeedOf(p);
-    p.pos.x += (dx / len) * sp * dt;
-    p.pos.z += (dz / len) * sp * dt;
+    p.pos.x += (dx / len) * sp * mag * dt;
+    p.pos.z += (dz / len) * sp * mag * dt;
     p.pos.x = Math.max(-49, Math.min(49, p.pos.x));
     p.pos.z = Math.max(-49, Math.min(49, p.pos.z));
-    p._moveSpeed = sp;
+    p._moveSpeed = sp * mag;
     recallT = 0;
   } else {
     p._moveSpeed = 0;
@@ -433,7 +754,7 @@ function updatePlayer(dt) {
   p.inBush = inBush(p.pos.x, p.pos.z);
   p.model.group.position.set(p.pos.x, 0, p.pos.z);
 
-  // 朝向鼠标
+  // 朝向瞄准点
   const aimYaw = Math.atan2(S.mouseWorld.x - p.pos.x, S.mouseWorld.z - p.pos.z);
   if (p.anim.atk <= 0.02 && p.anim.cast <= 0.02) p.facing = aimYaw;
   p.model.group.rotation.y = p.facing;
@@ -446,12 +767,28 @@ function updatePlayer(dt) {
     else if (p.manualTarget === tgt && d > p.range + 4) p.manualTarget = null;
   }
 
-  // 鼠标指示环
-  aimRing.visible = true;
-  aimRing.position.set(S.mouseWorld.x, 0.07, S.mouseWorld.z);
-  const pulse = 1 + Math.sin(S.time * 4) * 0.06;
-  aimRing.scale.setScalar(pulse);
-  aimRing.material.color.setHex(p.def.accent || 0xffe6a8);
+  // 瞄准指示环
+  if (IS_TOUCH) {
+    const a = touch.aim;
+    aimRing.visible = a.active;
+    if (a.active) {
+      if (a.selfCentered) { a.x = p.pos.x; a.z = p.pos.z; }
+      else { a.x = p.pos.x + a.dirX * a.reach; a.z = p.pos.z + a.dirZ * a.reach; }
+      aimRing.position.set(a.x, 0.07, a.z);
+      const pulse = 1 + Math.sin(S.time * 6) * 0.04;
+      aimRing.scale.setScalar(Math.max(1.6, a.radius) * pulse);
+      aimRing.material.color.setHex(p.def.accent || 0xffe6a8);
+      aimRing.material.opacity = 0.52;
+    } else {
+      aimRing.material.opacity = 0.32;
+    }
+  } else {
+    aimRing.visible = true;
+    aimRing.position.set(S.mouseWorld.x, 0.07, S.mouseWorld.z);
+    const pulse = 1 + Math.sin(S.time * 4) * 0.06;
+    aimRing.scale.setScalar(pulse);
+    aimRing.material.color.setHex(p.def.accent || 0xffe6a8);
+  }
 }
 
 function updateCamera(dt) {
@@ -459,8 +796,11 @@ function updateCamera(dt) {
   if (!p) return;
 
   const pausePull = (!p.alive ? 3.5 : 0) + (S.over ? 12 : 0);
-  const mx = Math.max(-3, Math.min(3, (S.mouseWorld.x - p.pos.x) * 0.12));
-  camDesired.set(p.pos.x + mx, 21.6 + pausePull, p.pos.z + 19.6 + pausePull * 0.6);
+  const leadX = touch.aim.active ? (touch.aim.x - p.pos.x) * 0.04 : touch.joy.x * 2.4;
+  const mx = IS_TOUCH
+    ? Math.max(-2.6, Math.min(2.6, leadX))
+    : Math.max(-3, Math.min(3, (S.mouseWorld.x - p.pos.x) * 0.12));
+  camDesired.set(p.pos.x + mx, CAM_Y + pausePull, p.pos.z + CAM_Z + pausePull * 0.6);
 
   if (introT > 0) {
     introT -= dt;

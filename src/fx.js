@@ -125,8 +125,10 @@ export function spawnParticles(pos, opts = {}) {
     lifeTime = 0.6, lifeVar = 0.4, yOff = 0.6, gravity = -3, drag = 2.2,
     dir = null, cone = 0.6, floor = true, up = 1,
   } = opts;
+  const scale = S.lowFx ? 0.45 : (S.mobile ? 0.72 : 1);
+  const total = Math.max(3, Math.round(count * scale));
   const c = new THREE.Color(color);
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < total; i++) {
     const k = P.cursor;
     P.cursor = (P.cursor + 1) % MAXP;
     let dx, dy, dz;

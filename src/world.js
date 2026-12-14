@@ -665,14 +665,15 @@ function buildBase(scene, team) {
 }
 
 // ---------- 灯光 ----------
-function buildLights(scene) {
+function buildLights(scene, opts = {}) {
   const hemi = new THREE.HemisphereLight(0xb8e6ff, 0x4a5c38, 1.05);
   scene.add(hemi);
 
   const sun = new THREE.DirectionalLight(0xffdcb0, 2.15);
   sun.position.set(-46, 58, 44);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  const shadowSize = opts.mobile ? 1024 : 2048;
+  sun.shadow.mapSize.set(shadowSize, shadowSize);
   sun.shadow.camera.near = 1;
   sun.shadow.camera.far = 190;
   const d = 66;
@@ -693,7 +694,7 @@ function buildLights(scene) {
 }
 
 // ---------- 入口 ----------
-export function createWorld(scene) {
+export function createWorld(scene, opts = {}) {
   group = new THREE.Group();
   scene.add(group);
 
@@ -708,7 +709,7 @@ export function createWorld(scene) {
   buildCliffs(group);
   buildBase(group, 0);
   buildBase(group, 1);
-  buildLights(scene);
+  buildLights(scene, opts);
 
   return { ground, group, water: waterMat };
 }

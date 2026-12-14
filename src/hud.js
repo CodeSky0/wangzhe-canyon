@@ -4,6 +4,7 @@ import { SFX, setMuted, isMuted, initAudio } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
 const iconPos = (i) => `${(i % 4) * 33.333}% ${Math.floor(i / 4) * 33.333}%`;
+const isTouch = () => document.documentElement.classList.contains('touch');
 
 export const HUD = {
   onPick: null,
@@ -21,6 +22,9 @@ let minimapCtx = null;
 let playerRef = null;
 let selVisible = true;
 let lastHudUpdate = 0;
+let skillBtns = [];
+let sbAvatars = [];
+let mmAcc = 0;
 
 // ---------------- 载入 ----------------
 export function hideLoading() {
@@ -186,8 +190,22 @@ export function initGameHud(player) {
       HUD.onSkill && HUD.onSkill(i);
     });
   });
+  skillBtns = Array.from(document.querySelectorAll('#skills .skill-btn'));
+  sbAvatars = Array.from(document.querySelectorAll('.sb-av'));
+  if (isTouch()) {
+    const atk = $('qa-attack');
+    if (atk) atk.querySelector('span').textContent = '攻';
+    const rec = $('qa-recall');
+    if (rec) rec.querySelector('span').textContent = '回';
+  }
   $('qa-attack').addEventListener('click', () => HUD.onAttack && HUD.onAttack());
   $('qa-recall').addEventListener('click', () => S.hud.onRecall && S.hud.onRecall());
+  const pauseBtn = $('btn-pause');
+  if (pauseBtn) pauseBtn.addEventListener('click', () => {
+    if (S.over) return;
+    S.paused = !S.paused;
+    togglePause(S.paused);
+  });
   $('btn-restart').addEventListener('click', () => location.reload());
   $('btn-restart-pause').addEventListener('click', () => location.reload());
   $('btn-resume').addEventListener('click', () => {
@@ -249,7 +267,7 @@ export function updateHud(dt) {
   $('pp-xp').style.width = `${Math.min(100, (p.xp / need) * 100)}%`;
 
   // 技能
-  document.querySelectorAll('#skills .skill-btn').forEach((btn) => {
+  skillBtns.forEach((btn) => {
     const i = +btn.dataset.i;
     const cd = p.skillCds[i] || 0;
     const sk = p.def.skills[i];
@@ -262,7 +280,7 @@ export function updateHud(dt) {
   });
 
   // 计分板死亡态
-  document.querySelectorAll('.sb-av').forEach((el) => {
+  sbAvatars.forEach((el) => {
     const u = S.heroes.find((h) => h.id === +el.dataset.id);
     if (u) el.classList.toggle('dead', !u.alive);
   });
@@ -277,7 +295,8 @@ export function updateHud(dt) {
   }
 
   updateUnitBars();
-  drawMinimap();
+  mmAcc += dt;
+  if (mmAcc > 0.08) { mmAcc = 0; drawMinimap(); }
 
   // 受伤红闪
   if (p.lastHitT > 0) p.lastHitT = Math.max(0, p.lastHitT - dt);

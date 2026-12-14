@@ -38,6 +38,7 @@ export const S = {
   quality: 1,
   fps: 60,
   lowFx: false,
+  mobile: false,
 
   hud: {},
   ui: {},

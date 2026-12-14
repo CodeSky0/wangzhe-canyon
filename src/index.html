@@ -2,7 +2,11 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#05090c" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>王者峡谷 · 5V5</title>
 <link rel="stylesheet" href="style.css" />
 </head>
@@ -12,6 +16,13 @@
   <div class="ink-ring"></div>
   <div class="load-title">王者峡谷</div>
   <div class="load-sub">正在唤醒峡谷…</div>
+</div>
+
+<!-- 竖屏提示 -->
+<div id="rotate-hint">
+  <div class="rotate-phone"></div>
+  <p>请横屏游戏</p>
+  <span>ROTATE YOUR PHONE</span>
 </div>
 
 <!-- 选将界面 -->
@@ -76,7 +87,8 @@
   </main>
 
   <footer class="sel-foot">
-    <span>WASD 移动</span><span>鼠标瞄准</span><span>QWER 技能</span><span>空格 普攻</span><span>B 回城</span><span>ESC 暂停</span>
+    <span class="pc-only">WASD 移动</span><span class="pc-only">鼠标瞄准</span><span class="pc-only">QWER 技能</span><span class="pc-only">空格 普攻</span><span class="pc-only">B 回城</span><span class="pc-only">ESC 暂停</span>
+    <span class="touch-only">左侧摇杆移动</span><span class="touch-only">拖动技能瞄准</span><span class="touch-only">点击普攻</span><span class="touch-only">点「回」回城</span>
   </footer>
 </div>
 
@@ -103,6 +115,10 @@
 
   <div id="feed"></div>
   <div id="announce"></div>
+
+  <button id="btn-pause" class="hud-icon-btn" aria-label="暂停"><b></b><b></b></button>
+
+  <div id="joystick" aria-hidden="true"><div id="js-knob"></div></div>
 
   <div id="minimap-wrap">
     <div class="mm-title">峡谷 · 战术地图</div>
