@@ -49,7 +49,7 @@ img { display: block; }
 
 /* ---------- 选将 ---------- */
 .screen { position: fixed; inset: 0; }
-#select { z-index: 20; overflow: hidden; background: #06090c; }
+#select { z-index: 20; overflow: hidden; background: #06090c; display: flex; flex-direction: column; }
 #sel-bg {
   position: absolute; inset: -4%;
   width: 108%; height: 108%;
@@ -71,6 +71,7 @@ img { display: block; }
 
 .sel-head {
   position: relative; z-index: 4;
+  flex: 0 0 auto;
   display: flex; align-items: flex-start; justify-content: space-between;
   padding: 30px 42px 0;
 }
@@ -102,8 +103,10 @@ img { display: block; }
 
 .sel-main {
   position: relative; z-index: 4;
+  flex: 1 1 auto; min-height: 0;
   display: grid; grid-template-columns: minmax(0, 1fr) 392px;
-  gap: 26px; padding: 22px 42px 0; height: calc(100% - 132px);
+  gap: 26px; padding: 22px 42px 12px;
+  overflow-y: auto; overflow-x: hidden;
 }
 .grid-panel { min-width: 0; display: flex; flex-direction: column; }
 .panel-title { display: flex; align-items: baseline; gap: 12px; margin-bottom: 14px; }
@@ -195,10 +198,10 @@ img { display: block; }
 @keyframes sheen { 0%, 55% { transform: translateX(-120%); } 85%, 100% { transform: translateX(120%); } }
 
 .sel-foot {
-  position: absolute; left: 0; right: 0; bottom: 0; z-index: 4;
-  display: flex; justify-content: center; gap: 26px; padding: 14px 0 16px;
+  position: relative; z-index: 4; flex: 0 0 auto;
+  display: flex; justify-content: center; gap: 26px; padding: 12px 0 16px;
   font-size: 10px; letter-spacing: .16em; color: rgba(180, 196, 204, .55);
-  background: linear-gradient(0deg, rgba(3, 6, 8, .9), transparent);
+  background: linear-gradient(0deg, rgba(3, 6, 8, .92), rgba(3, 6, 8, .5));
 }
 
 /* ---------- 游戏 ---------- */
@@ -382,15 +385,22 @@ img { display: block; }
 .result-stats b { display: block; font-family: var(--serif); font-size: 20px; color: var(--gold); margin-bottom: 3px; }
 
 @media (max-width: 1180px) {
-  .sel-main { grid-template-columns: minmax(0, 1fr) 330px; padding: 18px 24px 0; }
+  .sel-main { grid-template-columns: minmax(0, 1fr) 330px; padding: 18px 24px 12px; }
   .hero-grid { gap: 8px; }
   .detail-art { min-height: 200px; }
   .sel-head { padding: 20px 24px 0; }
   .brand-text h1 { font-size: 24px; }
 }
 @media (max-width: 900px) {
-  .sel-main { grid-template-columns: minmax(0, 1fr); }
-  .detail-panel { display: none; }
+  .sel-main {
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: max-content;
+    padding: 16px 20px 16px;
+    gap: 16px;
+  }
+  .detail-panel { display: flex; }
+  .detail-art { height: 200px; min-height: 170px; }
+  .detail-body { padding: 10px 16px 14px; }
   .hero-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   #minimap-wrap { width: 160px; }
   .pp-info { width: 140px; }
