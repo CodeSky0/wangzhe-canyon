@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { TEAM_COLOR } from './data.js';
+import { HERO_ART, updateHeroVisual } from './heroArt.js';
 
 const mat = (color, opts = {}) => new THREE.MeshStandardMaterial({
   color, roughness: opts.rough ?? 0.62, metalness: opts.metal ?? 0.12,
@@ -35,71 +36,549 @@ function sph(r, m, x = 0, y = 0, z = 0, seg = 12) {
 }
 
 // ---------------- 武器 ----------------
-function makeWeapon(type, color, accent) {
+// 所有武器握把都位于原点，刃/杖身向 +Y 延伸，便于挂到任意手骨上
+function makeWeapon(type, color, accent, def = {}, hand = 1) {
   const g = new THREE.Group();
-  const steel = mat(0xd8e4ee, { rough: 0.28, metal: 0.85 });
-  const dark = mat(0x2a2f3a, { rough: 0.5, metal: 0.5 });
+  const steel = mat(0xdfe8f0, { rough: 0.3, metal: 0.35 });
+  const dark = mat(0x242a36, { rough: 0.48, metal: 0.55 });
+  const wood = mat(0x6b4a2e, { rough: 0.62 });
   const glow = glowMat(color, 0.9);
+  const accentGlow = new THREE.MeshStandardMaterial({
+    color: accent, emissive: accent, emissiveIntensity: 1.8, roughness: 0.3,
+  });
+  const crystal = new THREE.MeshStandardMaterial({
+    color, emissive: color, emissiveIntensity: 1.3, roughness: 0.24, transparent: true, opacity: 0.94,
+  });
+
   if (type === 'sword' || type === 'greatsword' || type === 'dagger') {
-    const long = type === 'greatsword' ? 2.6 : type === 'dagger' ? 1.0 : 1.9;
-    const blade = box(type === 'greatsword' ? 0.34 : 0.14, long, type === 'greatsword' ? 0.1 : 0.06, steel, 0, long / 2 + 0.2, 0);
+    const great = type === 'greatsword';
+    const dagger = type === 'dagger';
+    const len = great ? 2.15 : dagger ? 0.95 : 1.75;
+    const w = great ? 0.17 : dagger ? 0.055 : 0.085;
+    // 剑身：四棱锥柱，扁平化后形成中脊
+    const blade = new THREE.Mesh(new THREE.CylinderGeometry(0.015, w, len, 4), steel);
+    blade.scale.z = 0.42;
+    blade.position.y = 0.3 + len / 2;
+    blade.castShadow = true;
+    if (great) blade.scale.x = 1.5;
     g.add(blade);
-    g.add(box(0.44, 0.1, 0.14, dark, 0, 0.2, 0));
-    g.add(cyl(0.06, 0.06, 0.34, dark, 6, 0, 0.02, 0));
-    const edge = box(type === 'greatsword' ? 0.1 : 0.05, long * 0.92, 0.02, glow, 0, long / 2 + 0.24, 0.05);
-    g.add(edge);
-  } else if (type === 'staff' || type === 'brush') {
-    g.add(cyl(0.05, 0.07, 2.4, dark, 6, 0, 1.2, 0));
-    const orb = sph(type === 'brush' ? 0.24 : 0.26, new THREE.MeshStandardMaterial({
-      color, emissive: color, emissiveIntensity: 2.2, roughness: 0.3,
-    }), 0, 2.5, 0);
-    g.add(orb);
-    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.025, 4, 22), glowMat(accent, 0.85));
-    halo.position.y = 2.5;
-    halo.rotation.x = Math.PI / 2;
-    g.add(halo);
-  } else if (type === 'bow' || type === 'crossbow') {
-    const arc = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.05, 6, 20, Math.PI * 1.15), mat(0x7a5230, { rough: 0.5 }));
-    arc.rotation.z = Math.PI / 2 + 0.3;
-    arc.position.y = 1.3;
-    g.add(arc);
-    const string = new THREE.Mesh(new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(-0.62, 0.72, 0), new THREE.Vector3(0.05, 1.3, 0), new THREE.Vector3(-0.62, 1.88, 0),
-    ]), new THREE.LineBasicMaterial({ color: 0xfff0c8, transparent: true, opacity: 0.6 }));
-    g.add(string);
-    if (type === 'crossbow') {
-      g.add(box(1.3, 0.09, 0.09, dark, 0.2, 1.3, 0));
-      const bolt = box(0.05, 0.05, 0.9, glow, 0.5, 1.3, 0);
-      bolt.rotation.x = Math.PI / 2;
-      g.add(bolt);
+    // 中脊灵光
+    const fuller = box(great ? 0.045 : 0.022, len * 0.82, 0.012, glow, 0, 0.3 + len * 0.46, 0.045);
+    g.add(fuller);
+    if (great) {
+      g.add(box(0.5, 0.09, 0.14, dark, 0, 0.24, 0));
+      g.add(box(0.06, 0.3, 0.06, dark, 0, 0.02, 0));
+      g.add(box(0.05, 0.34, 0.05, dark, 0, -0.16, 0));
+      g.add(sph(0.1, accentGlow, 0, 0.26, 0, 8));
+    } else if (dagger) {
+      g.add(box(0.24, 0.055, 0.1, dark, 0, 0.24, 0));
+      g.add(cyl(0.045, 0.045, 0.24, dark, 6, 0, 0.1, 0));
+      g.add(sph(0.045, accentGlow, 0, -0.04, 0, 6));
+    } else {
+      g.add(box(0.36, 0.06, 0.12, dark, 0, 0.25, 0));
+      g.add(box(0.1, 0.05, 0.1, accentGlow, 0, 0.26, 0));
+      g.add(cyl(0.05, 0.052, 0.3, dark, 6, 0, 0.06, 0));
+      g.add(sph(0.06, accentGlow, 0, -0.1, 0, 6));
+      // 剑穗
+      const tassel = new THREE.Group();
+      tassel.position.set(0, -0.14, 0.02);
+      const cord = cyl(0.012, 0.012, 0.26, new THREE.MeshStandardMaterial({ color: accent, emissive: accent, emissiveIntensity: 0.7 }), 4, 0, -0.13, 0);
+      tassel.add(cord);
+      tassel.add(sph(0.05, accentGlow, 0, -0.28, 0, 6));
+      g.add(tassel);
+      g.userData.tassel = tassel;
     }
+  } else if (type === 'staff' || type === 'brush') {
+    const brush = type === 'brush';
+    const shaftLen = brush ? 1.55 : 2.15;
+    g.add(cyl(0.048, 0.068, shaftLen, brush ? wood : mat(0x3a414f, { rough: 0.45, metal: 0.35 }), 6, 0, shaftLen * 0.35, 0));
+    // 握把缠绳
+    for (let i = 0; i < 3; i++) {
+      const wrap = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.012, 4, 12), accentGlow);
+      wrap.rotation.x = Math.PI / 2;
+      wrap.position.y = -0.18 + i * 0.14;
+      g.add(wrap);
+    }
+    if (brush) {
+      const ferrule = cyl(0.09, 0.075, 0.16, accentGlow, 8, 0, 1.2, 0);
+      g.add(ferrule);
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.5, 8), new THREE.MeshStandardMaterial({
+        color: 0x2f5a52, emissive: 0x2f8f76, emissiveIntensity: 0.7, roughness: 0.6,
+      }));
+      head.position.y = 1.52;
+      head.rotation.x = Math.PI;
+      g.add(head);
+      const tip = sph(0.06, crystal, 0, 1.28, 0, 8);
+      g.add(tip);
+    } else {
+      const orb = sph(0.24, crystal, 0, 2.02, 0, 14);
+      g.add(orb);
+      const rings = [];
+      for (let i = 0; i < 2; i++) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.36 + i * 0.08, 0.018, 4, 24), glowMat(accent, 0.85));
+        ring.rotation.x = Math.PI / 2 + (i ? 0.5 : 0);
+        ring.position.y = 2.02;
+        g.add(ring);
+        rings.push(ring);
+      }
+      // 顶部四芒
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        const spike = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.26, 4), accentGlow);
+        spike.position.set(Math.cos(a) * 0.3, 2.06, Math.sin(a) * 0.3);
+        spike.rotation.z = Math.cos(a) * 0.4;
+        spike.rotation.x = Math.sin(a) * 0.4;
+        g.add(spike);
+      }
+      g.userData.rings = rings;
+    }
+  } else if (type === 'bow') {
+    const sx = hand === 0 ? -1 : 1;
+    const limbMat = mat(def.color ? new THREE.Color(def.color).multiplyScalar(0.5).getHex() : 0x6b4a2e, { rough: 0.48 });
+    // 上下弓臂：两段式反曲弓，形成明显 D 形轮廓
+    for (const side of [-1, 1]) {
+      const l1 = box(0.09, 0.72, 0.09, limbMat, 0.22 * sx, side * 0.35, 0);
+      l1.rotation.z = side * -0.38 * sx;
+      g.add(l1);
+      const l2 = box(0.08, 0.6, 0.08, limbMat, 0.52 * sx, side * 0.86, 0);
+      l2.rotation.z = side * -0.14 * sx;
+      g.add(l2);
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.18, 5), accentGlow);
+      tip.position.set(0.62 * sx, side * 1.12, 0);
+      tip.rotation.z = side > 0 ? Math.PI : 0;
+      g.add(tip);
+    }
+    // 握把与缠绳
+    g.add(cyl(0.075, 0.075, 0.3, dark, 6, 0.02 * sx, 0, 0));
+    for (let i = 0; i < 3; i++) {
+      const wrap = new THREE.Mesh(new THREE.TorusGeometry(0.082, 0.014, 4, 12), accentGlow);
+      wrap.rotation.x = Math.PI / 2;
+      wrap.position.set(0.02 * sx, -0.09 + i * 0.09, 0);
+      g.add(wrap);
+    }
+    // 弓弦（用细圆柱，远处也能看清）
+    for (const side of [-1, 1]) {
+      const ex = 0.62 * sx, sy = side * 1.12;
+      const len = Math.hypot(ex - 0.02 * sx, sy);
+      const sc = cyl(0.012, 0.012, len, new THREE.MeshStandardMaterial({
+        color: 0xfff0c8, emissive: 0xffd9a0, emissiveIntensity: 0.5, roughness: 0.4,
+      }), 4, (ex + 0.02 * sx) / 2, sy / 2, 0);
+      sc.rotation.z = Math.atan2(ex - 0.02 * sx, -sy);
+      g.add(sc);
+    }
+  } else if (type === 'crossbow') {
+    g.add(box(0.1, 0.1, 1.15, mat(0x3a4a5a, { rough: 0.4, metal: 0.55 }), 0, 0, 0.18));
+    g.add(box(0.12, 0.12, 0.4, dark, 0, 0, -0.28));
+    // 弓臂
+    for (const side of [-1, 1]) {
+      const limb = box(0.62, 0.055, 0.075, steel, side * 0.36, 0.02, 0.56);
+      limb.rotation.z = side * -0.16;
+      g.add(limb);
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.14, 4), accentGlow);
+      tip.position.set(side * 0.68, 0.04, 0.58);
+      tip.rotation.z = side * 0.4;
+      g.add(tip);
+    }
+    const rail = box(0.035, 0.035, 0.9, glow, 0, 0.085, 0.36);
+    g.add(rail);
+    const bolt = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.34, 4), steel);
+    bolt.rotation.x = Math.PI / 2;
+    bolt.position.set(0, 0.085, 0.62);
+    g.add(bolt);
+    g.add(box(0.08, 0.12, 0.2, dark, 0, -0.09, -0.02));
   } else if (type === 'shield' || type === 'bulwark') {
     const big = type === 'bulwark';
-    const sh = new THREE.Mesh(new THREE.CylinderGeometry(big ? 0.95 : 0.72, big ? 0.95 : 0.72, 0.12, 18), mat(0x9a8a5a, { rough: 0.45, metal: 0.6 }));
-    sh.rotation.x = Math.PI / 2;
-    sh.position.set(0, 1.3, 0.1);
-    g.add(sh);
-    const boss = sph(big ? 0.3 : 0.2, new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 1.4 }), 0, 1.3, 0.2);
+    const R = big ? 0.95 : 0.74;
+    const shieldMat = mat(big ? 0x6f7f5e : 0x9a8a5a, { rough: 0.42, metal: 0.62 });
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(R, R, 0.1, 24), shieldMat);
+    disc.rotation.x = Math.PI / 2;
+    disc.position.y = 0.35;
+    disc.castShadow = true;
+    g.add(disc);
+    const back = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.86, R * 0.9, 0.07, 20), dark);
+    back.rotation.x = Math.PI / 2;
+    back.position.set(0, 0.35, -0.08);
+    g.add(back);
+    const boss = sph(big ? 0.26 : 0.19, crystal, 0, 0.35, 0.13, 12);
     g.add(boss);
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(big ? 0.95 : 0.72, 0.05, 4, 26), glowMat(accent, 0.5));
-    rim.position.set(0, 1.3, 0.12);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(R * 0.97, 0.04, 5, 30), glowMat(accent, 0.28));
+    rim.position.set(0, 0.35, 0.09);
     g.add(rim);
+    const trim = new THREE.Mesh(new THREE.TorusGeometry(R * 0.56, 0.018, 4, 28), glowMat(accent, 0.2));
+    trim.position.set(0, 0.35, 0.1);
+    g.add(trim);
+    g.userData.rim = rim;
+    g.userData.trim = trim;
   } else if (type === 'fan') {
-    for (let i = 0; i < 7; i++) {
-      const a = -0.7 + i * 0.23;
-      const rib = box(0.035, 1.0, 0.02, mat(0x2a5a4a, { rough: 0.5 }), 0, 0.5, 0);
+    const ribMat = mat(0x24554a, { rough: 0.45 });
+    const featherMat = new THREE.MeshStandardMaterial({
+      color, emissive: accent, emissiveIntensity: 0.5, roughness: 0.5, side: THREE.DoubleSide,
+    });
+    for (let i = 0; i < 9; i++) {
+      const a = -0.82 + i * 0.205;
+      const rib = box(0.028, 1.02, 0.018, ribMat, 0, 0.51, 0);
       rib.rotation.z = a;
       g.add(rib);
     }
-    const web = new THREE.Mesh(new THREE.CircleGeometry(0.95, 16, -0.7, 1.45), glowMat(color, 0.55));
-    web.position.set(0, 1.0, 0.02);
-    g.add(web);
+    for (let i = 0; i < 7; i++) {
+      const a = -0.72 + i * 0.24;
+      const feather = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.86), featherMat);
+      feather.position.set(Math.sin(a) * 0.62, Math.cos(a) * 0.62 + 0.06, 0.02);
+      feather.rotation.z = -a;
+      g.add(feather);
+    }
+    const arc = new THREE.Mesh(new THREE.TorusGeometry(0.99, 0.018, 4, 24, 1.7), glowMat(accent, 0.32));
+    arc.rotation.z = 0.06;
+    g.add(arc);
+    g.add(sph(0.07, accentGlow, 0, 0.03, 0, 8));
   }
   return g;
 }
 
+// ---------------- 英雄配件 ----------------
+function planeCloth(w, h, color, segX = 3, segY = 6) {
+  const geo = new THREE.PlaneGeometry(w, h, segX, segY);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    color, roughness: 0.82, side: THREE.DoubleSide,
+    emissive: color, emissiveIntensity: 0.08, transparent: true, opacity: 0.96,
+  }));
+  mesh.castShadow = true;
+  return { mesh, geo };
+}
+
+function addHeroAccessories(id, ctx) {
+  const {
+    body, head, arms, skin, cloth, armor, accentMat, hairMat, dark, steel, def, extras, s,
+  } = ctx;
+  const accent = def.accent;
+
+  switch (id) {
+    case 'changfeng': {
+      // 头带 + 双飘带
+      const band = box(0.46, 0.07, 0.05, new THREE.MeshStandardMaterial({ color: def.color, roughness: 0.5, emissive: def.accent, emissiveIntensity: 0.25 }), 0, 0.13, 0.17);
+      band.rotation.x = 0.1;
+      head.add(band);
+      const gem = sph(0.032, accentMat, 0, 0.13, 0.22, 6);
+      head.add(gem);
+      for (const side of [-1, 1]) {
+        const rb = planeCloth(0.1, 0.72, accent, 1, 6);
+        rb.mesh.position.set(side * 0.09, 1.86, -0.24);
+        rb.mesh.rotation.x = 0.55;
+        body.add(rb.mesh);
+        extras.ribbons.push(rb);
+      }
+      // 分叉战袍后摆
+      for (const side of [-1, 1]) {
+        const tail = planeCloth(0.34, 0.85, def.cloth, 3, 5);
+        tail.mesh.position.set(side * 0.2, 0.55, -0.3);
+        tail.mesh.rotation.x = 0.12;
+        body.add(tail.mesh);
+        extras.capeTails = extras.capeTails || [];
+        extras.capeTails.push(tail);
+      }
+      // 右肩甲加一层
+      const pauldron = sph(0.24, armor, 0.44, 1.7, 0, 10);
+      pauldron.scale.set(1.3, 0.9, 1.15);
+      body.add(pauldron);
+      break;
+    }
+    case 'xuanji': {
+      // 星轨头环
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.014, 4, 36), glowMat(accent, 0.5));
+      halo.position.set(0, 1.95, -0.18);
+      body.add(halo);
+      extras.halo = halo;
+      // 三颗环绕星核
+      for (let i = 0; i < 3; i++) {
+        const og = new THREE.Group();
+        const core = sph(0.085, new THREE.MeshStandardMaterial({ color: accent, emissive: accent, emissiveIntensity: 1.5 }), 0, 0, 0, 8);
+        og.add(core);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.008, 3, 14), glowMat(accent, 0.5));
+        ring.rotation.x = Math.PI / 2.6;
+        og.add(ring);
+        body.add(og);
+        extras.orbs.push({ group: og });
+      }
+      // 星纱披肩
+      const stole = planeCloth(0.62, 1.0, accent, 3, 6);
+      stole.mesh.position.set(0, 1.35, -0.28);
+      body.add(stole.mesh);
+      extras.scarf = stole;
+      break;
+    }
+    case 'zhuyue': {
+      // 高马尾
+      const tail = new THREE.Group();
+      tail.position.set(0, 2.26, -0.12);
+      const base = sph(0.12, hairMat, 0, 0, 0, 8);
+      tail.add(base);
+      for (let i = 0; i < 3; i++) {
+        const seg = cyl(0.09 - i * 0.018, 0.06 - i * 0.012, 0.34, hairMat, 6, 0, -0.18 - i * 0.3, -0.06);
+        tail.add(seg);
+      }
+      body.add(tail);
+      extras.ponytail = tail;
+      // 围巾
+      const scarf = planeCloth(0.3, 1.0, accent, 2, 6);
+      scarf.mesh.position.set(0, 1.58, -0.26);
+      scarf.mesh.rotation.x = 0.18;
+      body.add(scarf.mesh);
+      extras.scarf = scarf;
+      // 箭袋
+      const quiver = cyl(0.11, 0.13, 0.62, dark, 7, -0.22, 1.42, -0.3);
+      quiver.rotation.z = 0.3;
+      quiver.rotation.x = -0.18;
+      body.add(quiver);
+      for (let i = 0; i < 4; i++) {
+        const ax = -0.34 + i * 0.07;
+        const shaft = cyl(0.012, 0.012, 0.7, mat(0xd8c8a8, { rough: 0.6 }), 4, ax, 1.75, -0.32);
+        shaft.rotation.z = 0.3;
+        shaft.rotation.x = -0.18;
+        body.add(shaft);
+        const fl = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.14, 4), accentMat);
+        fl.position.set(ax - 0.1, 2.06, -0.38);
+        fl.rotation.z = 0.3;
+        body.add(fl);
+      }
+      break;
+    }
+    case 'wuhen': {
+      // 兜帽
+      const hood = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.5, 8, 1, true), cloth);
+      hood.position.set(0, 2.18, -0.14);
+      hood.rotation.x = -0.95;
+      body.add(hood);
+      const hoodCap = sph(0.28, cloth, 0, 2.12, -0.02, 10);
+      hoodCap.scale.set(1.03, 0.8, 1.03);
+      head.add(hoodCap);
+      // 面罩
+      const mask = box(0.34, 0.16, 0.12, dark, 0, 1.99, 0.18);
+      body.add(mask);
+      // 围巾
+      const scarf = planeCloth(0.26, 1.15, accent, 2, 7);
+      scarf.mesh.position.set(0.1, 1.4, -0.28);
+      scarf.mesh.rotation.x = 0.28;
+      scarf.mesh.material.opacity = 0.82;
+      body.add(scarf.mesh);
+      extras.scarf = scarf;
+      // 背后短披风
+      const cape = planeCloth(0.6, 1.0, def.cloth, 3, 5);
+      cape.mesh.position.set(0, 1.2, -0.32);
+      body.add(cape.mesh);
+      extras.ribbons.push({ mesh: cape.mesh, geo: cape.geo });
+      break;
+    }
+    case 'shanhe': {
+      // 头盔 + 盔缨
+      const helm = sph(0.245, armor, 0, 0.1, 0, 12);
+      helm.scale.set(1.02, 0.62, 1.0);
+      head.add(helm);
+      const crest = new THREE.Group();
+      crest.position.set(0, 2.3, -0.02);
+      for (let i = 0; i < 3; i++) {
+        const pl = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.5 - i * 0.08, 4), mat(0x8a2a20, { rough: 0.55, emissive: 0x3a0f0a, ei: 0.2 }));
+        pl.position.set(0, 0.16 + i * 0.06, -0.04 - i * 0.05);
+        pl.rotation.x = -0.5 - i * 0.1;
+        crest.add(pl);
+      }
+      body.add(crest);
+      extras.plume = crest;
+      // 背旗（布面绘制金边与山纹）
+      const pole = cyl(0.035, 0.035, 3.0, dark, 5, 0.02, 1.4, -0.42);
+      body.add(pole);
+      const bc = document.createElement('canvas');
+      bc.width = 192; bc.height = 256;
+      const bx = bc.getContext('2d');
+      bx.fillStyle = '#c9a24a'; bx.fillRect(0, 0, 192, 256);
+      bx.strokeStyle = '#5a3a18'; bx.lineWidth = 16; bx.strokeRect(8, 8, 176, 240);
+      bx.strokeStyle = '#8a1f18'; bx.lineWidth = 5; bx.strokeRect(30, 30, 132, 196);
+      bx.fillStyle = '#5a1a12';
+      bx.font = 'bold 96px serif'; bx.textAlign = 'center'; bx.textBaseline = 'middle';
+      bx.fillText('山', 96, 128);
+      const flagTex = new THREE.CanvasTexture(bc);
+      flagTex.colorSpace = THREE.SRGBColorSpace;
+      const flagGeo = new THREE.PlaneGeometry(0.72, 0.95, 4, 5);
+      const flag = { mesh: new THREE.Mesh(flagGeo, new THREE.MeshStandardMaterial({
+        map: flagTex, roughness: 0.85, side: THREE.DoubleSide,
+        emissive: def.color, emissiveIntensity: 0.08,
+      })), geo: flagGeo };
+      flag.mesh.position.set(0.38, 2.62, -0.5);
+      flag.mesh.rotation.y = 0.05;
+      flag.mesh.castShadow = true;
+      body.add(flag.mesh);
+      const crossbar = box(0.78, 0.05, 0.05, mat(0x3a2a18, { rough: 0.6 }), 0.37, 3.13, -0.48);
+      body.add(crossbar);
+      extras.bannerFlag = flag;
+      extras.bannerPole = pole;
+      // 胸口山纹
+      const glyph = new THREE.Mesh(new THREE.RingGeometry(0.12, 0.17, 3), glowMat(accent, 0.8));
+      glyph.position.set(0, 1.56, 0.2);
+      body.add(glyph);
+      break;
+    }
+    case 'mobai': {
+      // 长披帛
+      const stole = planeCloth(0.32, 1.12, accent, 2, 6);
+      stole.mesh.position.set(0, 1.22, -0.3);
+      stole.mesh.rotation.x = 0.06;
+      stole.mesh.material.opacity = 0.9;
+      stole.mesh.name = 'mobaiStole';
+      body.add(stole.mesh);
+      extras.scarf = stole;
+      // 书卷
+      const scroll = cyl(0.1, 0.1, 0.75, mat(0xe6dfc8, { rough: 0.7 }), 8, -0.28, 1.45, -0.3);
+      scroll.rotation.z = 0.35;
+      scroll.name = 'mobaiScroll';
+      body.add(scroll);
+      for (const side of [-1, 1]) {
+        const cap = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.02, 4, 12), accentMat);
+        cap.position.set(-0.4, 1.75 + side * 0.35, -0.3);
+        cap.rotation.y = Math.PI / 2;
+        cap.name = 'mobaiScrollCap';
+        body.add(cap);
+      }
+      // 悬浮墨滴
+      for (let i = 0; i < 3; i++) {
+        const drop = sph(0.055, new THREE.MeshStandardMaterial({ color: 0x2f5a52, emissive: 0x3fd6a8, emissiveIntensity: 1.2, roughness: 0.4 }), 0, 1.4, 0, 8);
+        drop.name = 'inkDrop';
+        body.add(drop);
+        extras.inkDrops.push(drop);
+      }
+      break;
+    }
+    case 'chixiao': {
+      // 双角盔
+      for (const side of [-1, 1]) {
+        const horn = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.48, 5), accentMat);
+        horn.position.set(side * 0.2, 2.36, -0.02);
+        horn.rotation.z = side * -0.5;
+        horn.rotation.x = -0.15;
+        body.add(horn);
+      }
+      // 熔岩胸核
+      const core = sph(0.13, new THREE.MeshStandardMaterial({ color: 0xffb060, emissive: 0xff6a2a, emissiveIntensity: 2.6, roughness: 0.3 }), 0, 1.54, 0.18, 8);
+      body.add(core);
+      extras.emberGlow = core;
+      // 尖刺肩甲
+      for (const side of [-1, 1]) {
+        const spike = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.5, 5), accentMat);
+        spike.position.set(side * 0.5, 1.92, -0.02);
+        spike.rotation.z = side * 0.55;
+        body.add(spike);
+      }
+      // 破烂披风下摆
+      for (let i = 0; i < 3; i++) {
+        const strip = planeCloth(0.2, 0.7, 0x5a1a12, 2, 4);
+        strip.mesh.position.set((i - 1) * 0.22, 0.42, -0.3);
+        strip.mesh.rotation.x = 0.14;
+        body.add(strip.mesh);
+        extras.ribbons.push(strip);
+      }
+      break;
+    }
+    case 'qingluan': {
+      // 羽冠
+      for (let i = 0; i < 3; i++) {
+        const a = -0.4 + i * 0.4;
+        const feather = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.42, 4), accentMat);
+        feather.position.set(Math.sin(a) * 0.16, 2.38, -0.06);
+        feather.rotation.z = a;
+        body.add(feather);
+      }
+      // 羽翼
+      for (const side of [-1, 1]) {
+        const wing = new THREE.Group();
+        wing.position.set(side * 0.42, 1.62, -0.16);
+        wing.userData.side = side;
+        for (let i = 0; i < 4; i++) {
+          const len = 0.9 - i * 0.12;
+          const feather = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.16, len),
+            new THREE.MeshStandardMaterial({
+              color: i % 2 ? accent : def.color, roughness: 0.55, side: THREE.DoubleSide,
+              emissive: accent, emissiveIntensity: 0.35, transparent: true, opacity: 0.9,
+            }),
+          );
+          feather.position.set(side * (0.2 + i * 0.13), -len / 2 - i * 0.03, 0.02 + i * 0.02);
+          feather.rotation.z = side * (0.35 + i * 0.18);
+          wing.add(feather);
+        }
+        body.add(wing);
+        extras.wings.push(wing);
+      }
+      // 长飘带
+      for (const side of [-1, 1]) {
+        const rb = planeCloth(0.14, 1.35, accent, 2, 8);
+        rb.mesh.position.set(side * 0.3, 0.9, -0.3);
+        rb.mesh.rotation.x = 0.1;
+        rb.mesh.material.opacity = 0.78;
+        body.add(rb.mesh);
+        extras.ribbons.push(rb);
+      }
+      break;
+    }
+    case 'bailu': {
+      // 毛领
+      const furMat = mat(0xe8f2f8, { rough: 0.95, flat: true });
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.12, 6, 16), furMat);
+      collar.rotation.x = Math.PI / 2;
+      collar.position.y = 1.86;
+      body.add(collar);
+      // 兜帽
+      const hood = sph(0.265, cloth, 0, 0.1, -0.04, 10);
+      hood.scale.set(1.04, 0.68, 1.02);
+      head.add(hood);
+      // 雪花挂饰
+      const snow = new THREE.Group();
+      snow.position.set(0.26, 1.28, 0.2);
+      for (let i = 0; i < 3; i++) {
+        const bar = box(0.02, 0.2, 0.02, accentMat, 0, 0, 0);
+        bar.rotation.z = (i / 3) * Math.PI;
+        snow.add(bar);
+      }
+      body.add(snow);
+      extras.snowflake = snow;
+      break;
+    }
+    case 'xuanwu': {
+      // 玄甲盔
+      const cap = sph(0.25, armor, 0, 0.1, 0, 10);
+      cap.scale.set(1.02, 0.62, 1.0);
+      head.add(cap);
+      // 龟甲
+      const shell = new THREE.Group();
+      shell.position.set(0, 1.3, -0.34);
+      const dome = sph(0.72, mat(0x4a5a38, { rough: 0.9, flat: true }), 0, 0, 0, 12);
+      dome.scale.set(1.15, 1.0, 0.55);
+      shell.add(dome);
+      for (let i = 0; i < 3; i++) {
+        const ridge = box(0.95 - i * 0.2, 0.06, 0.5, mat(0x6a7a50, { rough: 0.9, flat: true }), 0, 0.28 - i * 0.26, 0.08);
+        shell.add(ridge);
+      }
+      const rune = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.02, 4, 36), glowMat(accent, 0.3));
+      rune.position.set(0, 0.1, 0.4);
+      shell.add(rune);
+      body.add(shell);
+      extras.shell = shell;
+      extras.shellRune = rune;
+      // 盔角
+      for (const side of [-1, 1]) {
+        const horn = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.3, 5), accentMat);
+        horn.position.set(side * 0.2, 2.28, 0);
+        horn.rotation.z = side * -0.4;
+        body.add(horn);
+      }
+      break;
+    }
+    default:
+      break;
+  }
+}
+
 // ---------------- 英雄 ----------------
 export function makeHeroModel(def) {
+  const art = HERO_ART[def.id] || {};
+  const bd = art.model || {};
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
@@ -111,109 +590,190 @@ export function makeHeroModel(def) {
     color: def.accent, emissive: def.accent, emissiveIntensity: 0.9, roughness: 0.35, metalness: 0.3,
   });
   const hairMat = mat(def.hair ?? 0x1b1b22, { rough: 0.5 });
+  const dark = mat(0x1e232c, { rough: 0.62, metal: 0.2 });
   const s = (def.scale ?? 1) * 1.3;
+  const torsoW = bd.torsoW ?? 1;
+  const pad = bd.pad ?? 1;
+  const robeLen = bd.robeLen ?? 0.7;
+  const robeR = bd.robeR ?? 0.55;
+  const extras = { ribbons: [], orbs: [], wings: [], inkDrops: [] };
 
   // 腿
   const legs = [];
   for (const side of [-1, 1]) {
     const hip = new THREE.Group();
-    hip.position.set(side * 0.18, 0.92, 0);
+    hip.position.set(side * 0.18 * torsoW, 0.92, 0);
     hip.add(cyl(0.11, 0.09, 0.5, cloth, 6, 0, -0.25, 0));
     const knee = new THREE.Group();
     knee.position.y = -0.5;
     knee.add(cyl(0.08, 0.07, 0.4, cloth, 6, 0, -0.2, 0));
     knee.add(box(0.16, 0.12, 0.3, armor, 0, -0.42, 0.06));
+    // 护胫 / 绑腿
+    if (bd.robe === 'armor' || bd.build === 'tank' || bd.build === 'guardian') {
+      knee.add(box(0.18, 0.26, 0.18, armor, 0, -0.2, 0.02));
+    }
     hip.add(knee);
     body.add(hip);
     legs.push(hip);
   }
 
-  // 下摆
-  const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.56, 0.95, 12, 1, true), cloth);
-  skirt.position.y = 0.62;
-  skirt.castShadow = true;
-  body.add(skirt);
-  const skirtGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.57, 0.06, 12, 1, true), glowMat(def.accent, 0.5));
-  skirtGlow.position.y = 0.18;
-  body.add(skirtGlow);
+  // 下摆 / 战裙
+  let skirt = null;
+  if (bd.robe !== 'none') {
+    skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.3 * torsoW, robeR, robeLen, 14, 1, true), cloth);
+    skirt.position.y = 0.15 + robeLen / 2;
+    skirt.castShadow = true;
+    body.add(skirt);
+    const skirtGlow = new THREE.Mesh(
+      new THREE.CylinderGeometry(robeR + 0.01, robeR + 0.02, 0.05, 14, 1, true),
+      glowMat(def.accent, 0.42),
+    );
+    skirtGlow.position.y = 0.17;
+    body.add(skirtGlow);
+  }
 
   // 躯干
-  body.add(cyl(0.24, 0.3, 0.72, cloth, 10, 0, 1.32, 0));
-  const chest = box(0.5, 0.44, 0.34, armor, 0, 1.52, 0.02);
+  body.add(cyl(0.24 * torsoW, 0.3 * torsoW, 0.72, cloth, 10, 0, 1.32, 0));
+  const chestMat = mat(new THREE.Color(def.color).multiplyScalar(0.62).getHex(), { rough: 0.45, metal: 0.5 });
+  const chest = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.265 * torsoW, 0.3 * torsoW, 0.5, 16, 1, true, -1.15, 2.3),
+    chestMat,
+  );
+  chest.name = 'chest';
+  chest.position.y = 1.5;
+  chest.castShadow = true;
   body.add(chest);
   const emblem = new THREE.Mesh(new THREE.CircleGeometry(0.1, 12), glowMat(def.accent, 0.9));
-  emblem.position.set(0, 1.55, 0.2);
+  emblem.position.set(0, 1.55, 0.345);
   body.add(emblem);
+  // 立领
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.05, 4, 16), chestMat);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.y = 1.78;
+  body.add(collar);
+  // 腰封
+  const belt = new THREE.Mesh(new THREE.TorusGeometry(0.3 * torsoW, 0.035, 4, 18), accentMat);
+  belt.name = 'belt';
+  belt.rotation.x = Math.PI / 2;
+  belt.position.y = 0.98;
+  body.add(belt);
 
   // 肩甲
   for (const side of [-1, 1]) {
-    const pad = sph(0.2, armor, side * 0.42, 1.68, 0, 10);
-    pad.scale.set(1.25, 0.85, 1.1);
-    body.add(pad);
-    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.3, 5), accentMat);
-    spike.position.set(side * 0.48, 1.84, 0);
-    spike.rotation.z = side * 0.5;
-    body.add(spike);
+    const shoulderPad = sph(0.18 * pad, armor, side * 0.42 * torsoW, 1.68, 0, 10);
+    shoulderPad.name = 'shoulderPad';
+    shoulderPad.scale.set(1.08, 0.8 * Math.min(pad, 1.2), 1.02);
+    body.add(shoulderPad);
+    if (pad > 1.05) {
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.08 * pad, 0.32 * pad, 5), accentMat);
+      spike.position.set(side * 0.48 * torsoW, 1.86, 0);
+      spike.rotation.z = side * 0.5;
+      body.add(spike);
+    }
   }
 
   // 手臂
   const arms = [];
   for (const side of [-1, 1]) {
     const shoulder = new THREE.Group();
-    shoulder.position.set(side * 0.36, 1.62, 0);
+    shoulder.position.set(side * 0.36 * torsoW, 1.62, 0);
     shoulder.add(cyl(0.08, 0.075, 0.5, skin, 6, 0, -0.25, 0));
+    // 宽袖（墨客/羽仙）
+    if (bd.build === 'scholar' || bd.build === 'dancer' || bd.build === 'mage') {
+      const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.2, 0.58, 8, 1, true), cloth);
+      sleeve.name = 'sleeve';
+      sleeve.position.y = -0.3;
+      shoulder.add(sleeve);
+    }
     const fore = new THREE.Group();
     fore.position.y = -0.5;
     fore.add(cyl(0.075, 0.065, 0.42, skin, 6, 0, -0.21, 0));
     fore.add(box(0.15, 0.16, 0.17, armor, 0, -0.44, 0));
+    const hand = new THREE.Group();
+    hand.position.y = -0.46;
+    fore.add(hand);
     shoulder.add(fore);
     body.add(shoulder);
-    arms.push({ shoulder, fore });
+    arms.push({ shoulder, fore, hand });
   }
 
   // 头 + 发
   const head = new THREE.Group();
   head.position.y = 2.06;
   head.add(sph(0.235, skin, 0, 0, 0, 14));
-  const hair = sph(0.255, hairMat, 0, 0.05, -0.03, 12);
-  hair.scale.set(1.02, 0.95, 1.0);
+  const hair = sph(0.255, hairMat, 0, 0.055, -0.07, 12);
+  hair.scale.set(1.02, 0.94, 0.92);
   head.add(hair);
   const knot = sph(0.1, hairMat, 0, 0.22, -0.1, 8);
   head.add(knot);
   const eyes = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.05), new THREE.MeshBasicMaterial({ color: 0x101018 }));
-  eyes.position.set(0, 0.02, 0.22);
+  eyes.position.set(0, 0.02, 0.238);
   head.add(eyes);
   // 背后的长发
   const longHair = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.1, 0.7, 8, 1, true), hairMat);
   longHair.position.set(0, -0.25, -0.14);
   longHair.rotation.x = 0.22;
   head.add(longHair);
+  // 耳饰/侧发
+  for (const side of [-1, 1]) {
+    const strand = cyl(0.035, 0.02, 0.34, hairMat, 4, side * 0.19, -0.12, 0.04);
+    strand.rotation.z = side * 0.12;
+    head.add(strand);
+  }
   body.add(head);
 
   // 披风
   let cape = null, capeGeo = null;
   if (def.cape) {
-    capeGeo = new THREE.PlaneGeometry(0.78, 1.25, 5, 6);
+    const cw = bd.capeTatter ? 0.86 : 0.78;
+    capeGeo = new THREE.PlaneGeometry(cw * 1.05, 1.55, 5, 7);
+    // 上窄下宽，避免披风顶角在肩颈处露出形成突兀色块
+    const cpos = capeGeo.attributes.position;
+    for (let i = 0; i < cpos.count; i++) {
+      const cy = cpos.getY(i);
+      const k = 0.5 + 0.5 * ((0.775 - cy) / 1.55);
+      cpos.setX(i, cpos.getX(i) * k);
+    }
     const capeMat = new THREE.MeshStandardMaterial({
       color: def.color, roughness: 0.8, side: THREE.DoubleSide,
       emissive: def.color, emissiveIntensity: 0.12,
     });
     cape = new THREE.Mesh(capeGeo, capeMat);
-    cape.position.set(0, 1.45, -0.24);
+    cape.position.set(0, 1.0, -0.26);
     cape.castShadow = true;
     body.add(cape);
   }
 
-  // 武器
-  const weapon = makeWeapon(def.weapon, def.color, def.accent);
-  weapon.scale.setScalar(0.82);
-  weapon.position.set(0, -0.46, 0);
-  weapon.rotation.x = 0.2;
-  arms[1].fore.add(weapon);
-  // 左手持盾类
-  if (def.weapon === 'shield' || def.weapon === 'bulwark') {
-    arms[0].fore.add(weapon.clone());
+  // 武器（挂到手骨上，握把在原点）
+  const weaponPose = bd.weaponPose || [0.2, 0, 0];
+  const weaponHand = bd.weaponHand === 0 ? 0 : 1;
+  const weapon = makeWeapon(def.weapon, def.color, def.accent, def, weaponHand);
+  const wScale = bd.weaponScale ?? (def.weapon === 'bow' ? 1.0 : def.weapon === 'bulwark' || def.weapon === 'crossbow' ? 0.92 : 0.82);
+  weapon.scale.setScalar(wScale);
+  weapon.rotation.set(weaponPose[0], weaponPose[1], weaponPose[2]);
+  arms[weaponHand].hand.add(weapon);
+
+  // 双持（刺客双刃）
+  let weapon2 = null;
+  let weapon2Base = null;
+  if (bd.twinBlade) {
+    weapon2 = makeWeapon(def.weapon, def.color, def.accent, def, weaponHand === 0 ? 1 : 0);
+    weapon2.scale.setScalar(0.78);
+    weapon2Base = [weaponPose[0] + 0.1, 0, -weaponPose[2]];
+    weapon2.rotation.set(weapon2Base[0], weapon2Base[1], weapon2Base[2]);
+    arms[weaponHand === 0 ? 1 : 0].hand.add(weapon2);
   }
+
+  // 英雄专属配件
+  addHeroAccessories(def.id, {
+    body, head, arms, skin, cloth, armor, accentMat, hairMat, dark, steel: mat(0xdfe8f0, { rough: 0.3, metal: 0.35 }),
+    def, extras, s,
+  });
+
+  // 法杖环动画引用
+  if (weapon.userData.rings) extras.staffRings = weapon.userData.rings;
+  if (weapon.userData.rim) extras.shieldRune = weapon.userData.rim;
+  if (weapon.userData.tassel) extras.tassel = weapon.userData.tassel;
 
   // 队伍光环
   const ring = new THREE.Mesh(new THREE.RingGeometry(1.12, 1.4, 48), glowMat(0x4fc3ff, 0.32));
@@ -225,6 +785,26 @@ export function makeHeroModel(def) {
   runeRing.position.y = 0.06;
   root.add(runeRing);
 
+  // 施法脚环
+  const castAura = new THREE.Mesh(
+    new THREE.RingGeometry(0.92, 1.22, 40, 1),
+    glowMat(def.accent, 0),
+  );
+  castAura.rotation.x = -Math.PI / 2;
+  castAura.position.y = 0.07;
+  root.add(castAura);
+
+  // 护盾泡
+  const shieldBubble = new THREE.Mesh(
+    new THREE.SphereGeometry(1.08, 16, 12),
+    new THREE.MeshBasicMaterial({
+      color: def.accent, transparent: true, opacity: 0, blending: THREE.AdditiveBlending,
+      depthWrite: false, side: THREE.DoubleSide,
+    }),
+  );
+  shieldBubble.position.y = 1.3;
+  root.add(shieldBubble);
+
   // 受击闪光
   const flash = new THREE.Mesh(new THREE.SphereGeometry(0.95, 12, 8), glowMat(0xff8a6a, 0));
   flash.position.y = 1.35;
@@ -232,8 +812,10 @@ export function makeHeroModel(def) {
 
   root.scale.setScalar(s);
   return {
-    group: root, body, legs, arms, head, cape, capeGeo, weapon, skirt,
-    ring, runeRing, flash, headBaseY: 2.06, height: 2.5 * s, baseScale: s,
+    group: root, body, legs, arms, head, cape, capeGeo, weapon, weapon2, skirt,
+    ring, runeRing, flash, shieldBubble, castAura, extras,
+    weaponBase: weaponPose.slice(), weapon2Base,
+    headBaseY: 2.06, height: 2.5 * s, baseScale: s, visualYaw: 0,
   };
 }
 
@@ -487,6 +1069,11 @@ const lerp = (a, b, t) => a + (b - a) * t;
 export function updateModelVisual(u, dt) {
   const m = u.model;
   if (!m) return;
+  // 英雄使用逐角色动画系统
+  if (u.kind === 'hero') {
+    updateHeroVisual(u, dt);
+    return;
+  }
   const a = u.anim;
   a.t = (a.t || 0) + dt;
   const t = a.t;

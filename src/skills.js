@@ -8,6 +8,10 @@ import {
   spawnParticles, ringPulse, addSlash, addBeam, addLightning, fxExplosion, groundCrack,
   spawnLightPillar, addText,
 } from './fx.js';
+import {
+  buildSkillShot, shotTrail, shotImpact, castSigil, presentSkill, updateHeroSkillFx,
+  clearHeroSkillFx, addAfterimage,
+} from './heroSkills.js';
 import { SFX } from './audio.js';
 
 const pending = [];
@@ -45,7 +49,10 @@ export function castSkill(u, i, aim, opts = {}) {
   }
   u.skillCds[i] = sk.cd;
   u.mp -= sk.mp;
-  u.anim.cast = 0.5;
+  const castDur = sk.ult ? 0.95 : sk.type === 'dash' ? 0.42 : 0.58;
+  u.anim.cast = castDur;
+  u.anim.castMax = castDur;
+  u.anim.castSkill = i;
   const yaw = Math.atan2(aim.x - u.pos.x, aim.z - u.pos.z);
   u.facing = yaw;
   if (u.model) u.model.group.rotation.y = yaw;
@@ -60,12 +67,14 @@ export function castSkill(u, i, aim, opts = {}) {
   const color = sk.color || u.def.accent;
   const power = powerOf(u, sk);
 
+  castSigil(u, sk, color);
+
   switch (sk.type) {
     case 'line': {
       const dir = new THREE.Vector3(aimP.x - u.pos.x, 0, aimP.z - u.pos.z);
       if (dir.lengthSq() < 0.0001) dir.set(Math.sin(u.facing || 0), 0, Math.cos(u.facing || 0));
       dir.normalize();
-      spawnLineShot(u, dir, sk, power, color);
+      spawnLineShot(u, dir, sk, power, color, i);
       break;
     }
     case 'beam': {
@@ -76,7 +85,7 @@ export function castSkill(u, i, aim, opts = {}) {
       break;
     }
     case 'arc': {
-      spawnArcShot(u, aimP, sk, power, color);
+      spawnArcShot(u, aimP, sk, power, color, i);
       break;
     }
     case 'dash': {
@@ -102,29 +111,13 @@ export function castSkill(u, i, aim, opts = {}) {
     default:
       break;
   }
+  presentSkill(u, i, sk, aimP, color, power);
   return true;
 }
 
 // ---------- 技能弹道 ----------
-function makeShotMesh(color, len = 2.4, radius = 0.3) {
-  const g = new THREE.Group();
-  const core = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius * 0.55, radius * 0.9, len, 8),
-    new THREE.MeshBasicMaterial({ color: 0xffffff }),
-  );
-  core.rotation.x = Math.PI / 2;
-  g.add(core);
-  const outer = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius * 1.6, radius * 2.4, len * 1.25, 10, 1, true),
-    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false }),
-  );
-  outer.rotation.x = Math.PI / 2;
-  g.add(outer);
-  return g;
-}
-
-function spawnLineShot(u, dir, sk, power, color) {
-  const mesh = makeShotMesh(color, 2.6, sk.radius > 1.8 ? 0.5 : 0.32);
+function spawnLineShot(u, dir, sk, power, color, index = 0) {
+  const mesh = buildSkillShot(u, sk, color, index, 'line');
   const pos = new THREE.Vector3(u.pos.x, 1.25, u.pos.z);
   mesh.position.copy(pos);
   mesh.rotation.y = Math.atan2(dir.x, dir.z);
@@ -132,28 +125,22 @@ function spawnLineShot(u, dir, sk, power, color) {
   shots.push({
     kind: 'line', mesh, pos, dir, speed: sk.speed || 28, radius: sk.radius || 1.8,
     maxDist: sk.range || 13, traveled: 0, source: u, team: u.team, dmg: power,
-    color, pierce: !!sk.pierce, slow: sk.slow || 0, hit: new Set(), sk,
+    color, pierce: !!sk.pierce, slow: sk.slow || 0, hit: new Set(), sk, index,
   });
   // 起手斩击
   addSlash(u.pos, u.facing, color, { radius: 2.0, duration: 0.22 });
   spawnParticles(pos, { count: 10, color, speed: 4, lifeTime: 0.3, size: 0.4, yOff: 0, gravity: 0, spread: 0.4 });
 }
 
-function spawnArcShot(u, aimP, sk, power, color) {
-  const mesh = new THREE.Group();
-  const core = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }));
-  mesh.add(core);
-  const glow = new THREE.Mesh(new THREE.SphereGeometry(0.72, 12, 10), new THREE.MeshBasicMaterial({
-    color, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false,
-  }));
-  mesh.add(glow);
+function spawnArcShot(u, aimP, sk, power, color, index = 0) {
+  const mesh = buildSkillShot(u, sk, color, index, 'arc');
   const pos = new THREE.Vector3(u.pos.x, 1.5, u.pos.z);
   mesh.position.copy(pos);
   S.scene.add(mesh);
   shots.push({
     kind: 'arc', mesh, pos, target: new THREE.Vector3(aimP.x, 1.2, aimP.z),
     speed: sk.speed || 22, source: u, team: u.team, dmg: power,
-    radius: sk.radius || 3, color, sk, traveled: 0,
+    radius: sk.radius || 3, color, sk, traveled: 0, index,
   });
 }
 
@@ -187,6 +174,9 @@ function doDash(u, aimP, sk, power, color) {
   const to = aimP.clone();
   const dx = to.x - from.x, dz = to.z - from.z;
   const dist = Math.hypot(dx, dz);
+  u._lastDash = { from: from.clone(), to: to.clone() };
+  u.anim.dashT = 0.42;
+  addAfterimage(u, color);
   // 拖影
   for (let i = 1; i <= 6; i++) {
     const t = i / 6;
@@ -196,6 +186,7 @@ function doDash(u, aimP, sk, power, color) {
   }
   u.pos.set(to.x, 0, to.z);
   u.model.group.position.copy(u.pos);
+  addAfterimage(u, color);
   if (sk.dmg) {
     for (const o of enemiesInRadius(u.pos, u.team, sk.radius || 2.6)) {
       damage(o, power, u);
@@ -269,7 +260,8 @@ function castNova(u, aimP, sk, power, color) {
         },
       });
     }
-    spawnLightPillar(pos, color, 6, 0.6);
+    // 英雄终极技能由 heroSkills 提供专属演出，避免通用光柱遮挡角色
+    if (!(sk.ult && u.kind === 'hero')) spawnLightPillar(pos, color, 6, 0.6);
   }
 }
 
@@ -391,9 +383,7 @@ export function updateSkills(dt) {
       s.pos.z += s.dir.z * step;
       s.traveled += step;
       s.mesh.position.set(s.pos.x, 1.25, s.pos.z);
-      if (Math.random() < 0.9) {
-        spawnParticles(s.pos, { count: 1, color: s.color, speed: 0.8, lifeTime: 0.3, size: 0.4, yOff: 0, gravity: 0, spread: 0.25 });
-      }
+      shotTrail(s.source, s.index || 0, s.pos, s.color, dt);
       for (const o of S.units) {
         if (!o.alive || o.team === s.team || o.team === 2 || s.hit.has(o.id)) continue;
         const d = Math.hypot(o.pos.x - s.pos.x, o.pos.z - s.pos.z);
@@ -401,6 +391,7 @@ export function updateSkills(dt) {
           damage(o, s.dmg, s.source);
           if (s.slow) { o.slowPct = Math.max(o.slowPct, s.slow); o.slowT = 2.2; }
           fxExplosion(V(o.pos.x, o.pos.z), s.color, 1.6, 0.5);
+          shotImpact(s.source, s.sk, o.pos, s.color, s.index || 0);
           s.hit.add(o.id);
           if (!s.pierce) { s.traveled = s.maxDist + 1; }
         }
@@ -423,7 +414,7 @@ export function updateSkills(dt) {
       s.pos.x += (dx / dist) * Math.min(step, dist);
       s.pos.z += (dz / dist) * Math.min(step, dist);
       s.mesh.position.set(s.pos.x, 1.4 + Math.sin(s.pos.x * 2) * 0.15, s.pos.z);
-      spawnParticles(s.pos, { count: 1, color: s.color, speed: 0.5, lifeTime: 0.3, size: 0.42, yOff: 0, gravity: 0, spread: 0.2 });
+      shotTrail(s.source, s.index || 0, s.pos, s.color, dt);
     }
   }
 
@@ -474,6 +465,8 @@ export function updateSkills(dt) {
     p.update(p);
     if (p.t >= p.dur) { p.done(); pending.splice(i, 1); }
   }
+
+  updateHeroSkillFx(dt);
 }
 
 export function isCasting(u) {
@@ -486,4 +479,5 @@ export function clearSkillFX() {
   for (const z of zones) { S.scene.remove(z.disc); S.scene.remove(z.ring); }
   zones.length = 0;
   pending.length = 0;
+  clearHeroSkillFx();
 }

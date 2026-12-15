@@ -159,6 +159,18 @@ function boot() {
   window.__aimRing = aimRing;
   window.__step = (n, dt = 0.033) => { for (let i = 0; i < n; i++) tick(dt); };
   window.__sim = (n, dt = 0.05) => { for (let i = 0; i < n; i++) simulate(dt); };
+  window.__cast = (heroIndex, skillIndex, x, z) => {
+    const h = S.heroes[heroIndex] || S.player;
+    if (!h) return false;
+    h.level = Math.max(h.level || 1, 15);
+    h.mp = 9999;
+    h.stunT = 0;
+    h.silenced = 0;
+    h.anim.cast = 0;
+    if (h.skillCds) h.skillCds[skillIndex] = 0;
+    h.anim.cast = 0;
+    return castSkill(h, skillIndex, { x, z }, { silent: true });
+  };
 
   HUD.onPick = (hero) => {
     const others = HEROES.filter((h) => h.id !== hero.id).slice().sort(() => Math.random() - 0.5);
@@ -644,6 +656,11 @@ function loop() {
 
 function simulate(dt) {
   if (S.paused || S.over) return;
+  // 命中顿帧：大招命中时短暂放慢世界，强化打击感
+  if (S.hitStop > 0) {
+    S.hitStop = Math.max(0, S.hitStop - dt);
+    dt *= 0.16;
+  }
   S.time += dt;
   updateWorld(dt);
   updateAimWorld();
@@ -664,7 +681,6 @@ function simulate(dt) {
   cleanupUnits();
 
   S.shake = Math.max(0, S.shake - dt * 2.2);
-  if (S.hitStop > 0) S.hitStop -= dt;
 }
 
 function tick(dt) {

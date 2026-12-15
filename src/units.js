@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { S } from './state.js';
 import { HEROES, MAP, TEAM_COLOR, lanePathFor, towersFor } from './data.js';
 import { makeHeroModel, makeMinionModel, makeTowerModel, makeCrystalModel, makeMonsterModel, updateModelVisual } from './models.js';
+import { attackAnimDuration } from './heroArt.js';
 import { inBush } from './world.js';
 import {
   spawnParticles, ringPulse, addSlash, addText, spawnLightPillar, fxExplosion, fxHit, fxLevelUp, groundCrack, addBeam,
@@ -50,7 +51,11 @@ export function spawnHero(def, team, isPlayer, laneId) {
     range: def.stats.range, atkSpeed: def.stats.atk,
     atkTimer: 0, skillCds: [0, 0, 0, 0], buffs: [], shield: 0, shieldT: 0,
     slowPct: 0, slowT: 0, stunT: 0, stealthT: 0,
-    anim: { t: Math.random() * 5, run: 0, atk: 0, cast: 0, dead: 0, hitT: 0, spawnT: 1 },
+    anim: {
+      t: Math.random() * 5, run: 0, atk: 0, atkMax: 0.42, cast: 0, castMax: 0.55, castSkill: 0,
+      dead: 0, hitT: 0, hitMax: 0.24, hitDir: 0, spawnT: 1, combo: 0, dashT: 0,
+      _deathFx: null, _spawnFx: false,
+    },
     isPlayer: !!isPlayer, atBase: true, recallT: 0,
     aiState: 'lane', aiTimer: 0, aiTarget: null, aiCastCd: 0, dest: null,
     respawnT: 0, deadT: 0, kills: 0, deaths: 0, assists: 0,
@@ -229,8 +234,14 @@ export function damage(target, amount, source, opts = {}) {
     if (dmg <= 0.5) return 0;
   }
   target.hp -= dmg;
+  if (target.anim) {
+    target.anim.hitMax = 0.24;
+    target.anim.hitT = 0.24;
+    if (source && source.pos) {
+      target.anim.hitDir = Math.atan2(source.pos.x - target.pos.x, source.pos.z - target.pos.z) - (target.facing || 0);
+    }
+  }
   if (target.kind === 'hero' || target.kind === 'boss' || target.kind === 'tower') {
-    target.anim && (target.anim.hitT = 0.22);
     if (!opts.silent) {
       const crit = dmg > 260;
       addText(target.pos, `${Math.round(dmg)}`, crit ? '#ffd27a' : '#ffffff', {
@@ -294,6 +305,7 @@ function killUnit(target, source) {
   target.alive = false;
   target.deadT = 0;
   target.anim && (target.anim.dead = 0);
+  if (target.anim) { target.anim._deathFx = null; target.anim.hitT = 0; }
   const pos = target.pos;
 
   if (target.kind === 'hero') {
@@ -463,7 +475,12 @@ export function attackTarget(u, target, opts = {}) {
   const d = unitDistance(u, target);
   if (d > (u.range || 2) + target.radius + 0.4) return false;
   u.atkTimer = 1 / Math.max(0.3, u.atkSpeed || 1);
-  u.anim && (u.anim.atk = 0.42);
+  if (u.anim) {
+    const dur = u.kind === 'hero' ? attackAnimDuration(u) : 0.42;
+    u.anim.atk = dur;
+    u.anim.atkMax = dur;
+    u.anim.combo = ((u.anim.combo || 0) + 1) % 6;
+  }
   faceTo(u, target.pos);
   const dmg = attackDamage(u);
   const color = u.kind === 'hero' ? (u.def?.accent || 0xffffff) : u.team === 0 ? 0x7fc4ff : 0xff8a6a;
@@ -710,6 +727,18 @@ function respawnHero(u) {
   u.deadT = 0;
   u.anim.dead = 0;
   u.anim.spawnT = 0;
+  u.anim._deathFx = null;
+  u.anim._spawnFx = false;
+  u.anim.hitT = 0;
+  u.anim.atk = 0;
+  u.anim.cast = 0;
+  u.anim.dashT = 0;
+  u.anim.combo = 0;
+  if (u.model) {
+    u.model.body.scale.setScalar(1);
+    u.model.body.position.set(0, 0, 0);
+    u.model.body.rotation.set(0, 0, 0);
+  }
   u.hp = u.maxHp;
   u.mp = u.maxMp;
   u.pos.copy(u.homePos);
@@ -774,13 +803,15 @@ export function updateUnits(dt) {
     updateModelVisual(u, dt);
   }
 
-  // 残影拖尾 / 脚步尘土
+  // 残影拖尾 / 脚步尘土（按英雄配色）
   for (const u of S.heroes) {
     if (!u.alive || u._moveSpeed < 0.5) continue;
+    const heavy = u.def.scale > 1.1 ? 1.7 : 1;
     if (Math.random() < dt * 6) {
       spawnParticles(u.pos, {
-        count: 1, color: u.team === 0 ? 0x8fd8ff : 0xffb0a0, speed: 0.8,
-        lifeTime: 0.5, size: 0.22, yOff: 0.08, gravity: 0.6, floor: true, spread: 0.5,
+        count: heavy > 1 ? 2 : 1, color: u.def.accent || (u.team === 0 ? 0x8fd8ff : 0xffb0a0),
+        speed: 0.8 * heavy, lifeTime: 0.55, size: 0.22 * heavy, yOff: 0.08,
+        gravity: 0.6, floor: true, spread: 0.5,
       });
     }
   }
