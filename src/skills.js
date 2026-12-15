@@ -219,6 +219,8 @@ function castNova(u, aimP, sk, power, color) {
   const pos = hasAim ? V(aimP.x, aimP.z) : V(u.pos.x, u.pos.z);
   const delay = sk.delay || 0;
   if (delay > 0) {
+    // 延迟爆发区登记为危险区，供 AI 预判躲避（信息同时以预警盘呈现给玩家）
+    if (S.dangers) S.dangers.push({ x: pos.x, z: pos.z, radius, t: S.time + delay, team: u.team });
     // 地面预警
     const disc = new THREE.Mesh(
       new THREE.CircleGeometry(radius, 48),
@@ -292,6 +294,11 @@ function castZone(u, aimP, sk, power, color) {
     pos, radius, dur: sk.dur || 4, t: 0, tick: 0, source: u, team: u.team,
     dps: power, slow: sk.slow || 0, color, disc, ring, follow: follow ? u : null,
     sourceId: u.id,
+  });
+  // 持续伤害区同样登记为危险区，供 AI 离开（跟随型区域以施法者位置为准）
+  if (S.dangers) S.dangers.push({
+    x: pos.x, z: pos.z, radius, t: S.time + (sk.dur || 4), team: u.team,
+    zone: true, follow: follow ? u : null,
   });
 }
 
@@ -374,6 +381,12 @@ function castHeal(u, sk, color) {
 
 // ---------- 更新 ----------
 export function updateSkills(dt) {
+  // 危险区生命周期
+  if (S.dangers && S.dangers.length) {
+    for (let i = S.dangers.length - 1; i >= 0; i--) {
+      if (S.dangers[i].t <= S.time) S.dangers.splice(i, 1);
+    }
+  }
   // 弹道
   for (let i = shots.length - 1; i >= 0; i--) {
     const s = shots[i];

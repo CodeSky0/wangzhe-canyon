@@ -4,7 +4,11 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build": "node build.mjs",
+    "sim": "node tools/sim/arena.mjs",
+    "sim:duel": "node tools/sim/duel.mjs",
+    "sim:tune": "node tools/sim/tune.mjs",
+    "smoke": "node tools/smoke.mjs"
   },
   "keywords": [],
   "author": "",

@@ -707,7 +707,13 @@ function updateHeroMotion(u, dt) {
     const d = unitDistance(u, target);
     if (d <= u.range + target.radius + 0.2) {
       attackTarget(u, target);
-      u._moveSpeed = 0;
+      // kiteDir：AI 边打边走（远程拉扯 / 躲避危险区）
+      if (u.kiteDir && u.kind === 'hero') {
+        moveToward(u, u.pos.x + u.kiteDir.x * 3.5, u.pos.z + u.kiteDir.z * 3.5, dt);
+        faceTo(u, target.pos);
+      } else {
+        u._moveSpeed = 0;
+      }
       return;
     }
     moveToward(u, target.pos.x, target.pos.z, dt);
@@ -717,6 +723,11 @@ function updateHeroMotion(u, dt) {
     const d = Math.hypot(u.pos.x - u.dest.x, u.pos.z - u.dest.z);
     if (d < 1.2) { u.dest = null; u._moveSpeed = 0; }
     else moveToward(u, u.dest.x, u.dest.z, dt);
+    return;
+  }
+  // 无目标无目的地时也可执行规避移动
+  if (u.kiteDir && u.kind === 'hero') {
+    moveToward(u, u.pos.x + u.kiteDir.x * 4, u.pos.z + u.kiteDir.z * 4, dt);
     return;
   }
   u._moveSpeed = 0;

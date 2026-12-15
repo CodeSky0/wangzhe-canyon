@@ -99,6 +99,8 @@ function pickTarget(u) {
 }
 
 function tryCast(u, target) {
+  // v2 单位技能层走增强版（决策层仍为 v1 骨架）
+  if ((u.aiVer || 1) >= 2 && T2.useSkillV2 !== false) { tryCastV2(u, target); return; }
   if (u.aiCastCd > 0 || isStunned(u)) return;
   const d = unitDistance(u, target);
   const sk = u.def.skills;
@@ -182,7 +184,6 @@ function retreat(u) {
 
 function laneLogic(u) {
   const myHp = u.hp / u.maxHp;
-  const enemies = enemiesNear(u.pos, u.team, 13).filter((e) => !isHiddenFrom(e, u));
   const target = pickTarget(u);
   if (target) {
     u.aiTarget = target;
@@ -296,7 +297,7 @@ function supportLogic(u) {
   }
 }
 
-function updateHeroAI(u, dt) {
+function updateHeroAIv1(u, dt) {
   if (!u.alive || u.isPlayer) return;
   u.aiCastCd = Math.max(0, (u.aiCastCd || 0) - dt);
   u.aiTimer -= dt;
@@ -347,7 +348,8 @@ function updateHeroAI(u, dt) {
 export function updateAI(dt) {
   for (const u of S.heroes) {
     if (u.isPlayer || !u.alive) continue;
-    updateHeroAI(u, dt);
+    if ((u.aiVer || 1) >= 2) updateHeroAIv2(u, dt);
+    else updateHeroAIv1(u, dt);
   }
 }
 
@@ -362,4 +364,327 @@ export function assignLane(hero, team, used) {
   }
   used.push(lane);
   return lane;
+}
+
+/* ================================================================
+ * v2 增强AI：走位拉扯、技能预警躲避、越塔评估、回城、集火、
+ * 暴君争夺、技能连招、弹道预判。通过 u.aiVer >= 2 启用。
+ * ================================================================ */
+
+// 可调参数表（tools/sim/tune.mjs 训练后写回）
+const T2 = {
+  useExecMove: true,     // 消融开关：走位/危险规避层
+  useSkillV2: true,      // 消融开关：技能层 v2
+  useRecall: true,       // 消融开关：回城
+  thinkMin: 0.14,        // 决策间隔下限（秒）
+  thinkVar: 0.14,        // 决策间隔抖动
+  retreatHp: 0.3,        // 触发撤退血线
+  retreatHpFight: 0.18,  // 优势团战中撤退血线（更能扛）
+  recallHp: 0.26,        // 触发回城血线
+  recallGuard: 10,       // 回城要求附近无敌英雄半径
+  kiteKeep: 0.72,        // 远程保持射程比例
+  diveHp: 0.62,          // 无兵线挡塔时允许的最低血量
+  heroEngage: 0.38,      // 主动交战最低血量
+  roamTime: 170,         // 开始抱团时间（秒）
+  bossJoinHp: 0.42,      // 暴君血量低于此参团（避免全员站桩打野浪费时间）
+  ultHpMul: 1.35,        // 大招预估击杀倍率门槛
+  dangerMargin: 1.8,     // 危险区外扩半径
+};
+
+export function setAiTune(partial) {
+  Object.assign(T2, partial);
+}
+
+export function aiTune() {
+  return T2;
+}
+
+// ---------------- 感知 ----------------
+function teamPower(u, radius) {
+  const mine = { n: 0, hp: 0, dps: 0 };
+  const theirs = { n: 0, hp: 0, dps: 0 };
+  for (const h of S.heroes) {
+    if (!h.alive) continue;
+    if (unitDistance(u, h) > radius) continue;
+    const dps = (h.ad || 0) * (h.atkSpeed || 1);
+    if (h.team === u.team) { mine.n++; mine.hp += h.hp; mine.dps += dps; }
+    else if (!isHiddenFrom(h, u)) { theirs.n++; theirs.hp += h.hp; theirs.dps += dps; }
+  }
+  return { mine, theirs };
+}
+
+// 危险方向：敌方延迟爆发区与持续伤害区（含跟随型）
+function dangerVector(u) {
+  let vx = 0, vz = 0, hit = false;
+  const add = (x, z, r, margin) => {
+    const dx = u.pos.x - x, dz = u.pos.z - z;
+    const d = Math.hypot(dx, dz);
+    const rr = r + margin;
+    if (d >= rr) return;
+    const k = (rr - d) / rr;
+    if (d < 0.05) { vx += (Math.random() - 0.5) * 2; vz += (Math.random() - 0.5) * 2; }
+    else { vx += (dx / d) * k; vz += (dz / d) * k; }
+    hit = true;
+  };
+  for (const d of S.dangers || []) {
+    if (d.team === u.team) continue;
+    let x = d.x, z = d.z;
+    if (d.zone && d.follow && d.follow.alive) { x = d.follow.pos.x; z = d.follow.pos.z; }
+    add(x, z, d.radius, d.zone ? 1.0 : T2.dangerMargin);
+  }
+  if (!hit) return null;
+  const len = Math.hypot(vx, vz) || 1;
+  return { x: vx / len, z: vz / len };
+}
+
+// 敌方塔威胁：返回最近敌塔（射程内）、距离与是否有己方兵线挡塔
+function towerDanger(u) {
+  let nearest = null, nd = 1e9;
+  for (const s of S.structures) {
+    if (!s.alive || s.team === u.team || s.kind !== 'tower') continue;
+    const d = unitDistance(u, s);
+    if (d < s.range + 2 && d < nd) { nd = d; nearest = s; }
+  }
+  if (!nearest) return null;
+  let tank = false;
+  for (const m of S.minions) {
+    if (!m.alive || m.team !== u.team) continue;
+    if (unitDistance(m, nearest) < nearest.range + 0.5) { tank = true; break; }
+  }
+  return { tower: nearest, d: nd, tank };
+}
+
+
+// ---------------- 移动执行（每帧） ----------------
+function norm(x, z) {
+  const len = Math.hypot(x, z) || 1;
+  return { x: x / len, z: z / len };
+}
+
+function execMove(u) {
+  u.kiteDir = null;
+  const target = u.aiTarget && u.aiTarget.alive ? u.aiTarget : null;
+  const ranged = (u.range || 0) > 4;
+
+  // 远程拉扯：保持射程边缘，目标过近时后撤
+  if (target && ranged && (target.kind === 'hero' || target.kind === 'tower' || target.isBoss)) {
+    const keep = u.range * T2.kiteKeep + target.radius;
+    const d = unitDistance(u, target);
+    if (d < keep - 1.5) {
+      const away = norm(u.pos.x - target.pos.x, u.pos.z - target.pos.z);
+      u.kiteDir = away;
+    }
+  }
+
+  // 危险区躲避（近战也要躲）
+  const dv = dangerVector(u);
+  if (dv) {
+    u.kiteDir = u.kiteDir ? norm(u.kiteDir.x + dv.x * 2, u.kiteDir.z + dv.z * 2) : dv;
+  }
+
+  // 塔下评估：无兵线挡塔时不深追
+  const td = towerDanger(u);
+  if (td && !td.tank) {
+    const myHp = u.hp / u.maxHp;
+    const chasingHero = target && target.kind === 'hero';
+    if (myHp < T2.diveHp || !chasingHero || (target && target.hp / target.maxHp > 0.5 && theirsStrong(u))) {
+      const away = norm(u.pos.x - td.tower.pos.x, u.pos.z - td.tower.pos.z);
+      u.kiteDir = u.kiteDir ? norm(u.kiteDir.x + away.x * 1.5, u.kiteDir.z + away.z * 1.5) : away;
+    }
+  }
+}
+
+function theirsStrong(u) {
+  const { mine, theirs } = teamPower(u, 12);
+  return theirs.n > mine.n;
+}
+
+// ---------------- 回城 ----------------
+function startRecallAI(u) {
+  u.aiRecall = 3.0;
+  u.aiTarget = null;
+  u.dest = null;
+  u.aiState = 'recall';
+}
+
+function tickRecallAI(u, dt) {
+  u._moveSpeed = 0;
+  u.kiteDir = null;
+  const interrupted = u.lastHitT > 4.5
+    || heroEnemiesNear(u.pos, u.team, 9).length > 0;
+  if (interrupted) {
+    u.aiRecall = 0;
+    u.aiState = 'lane';
+    return;
+  }
+  u.aiRecall -= dt;
+  if (u.aiRecall <= 0) {
+    u.aiRecall = 0;
+    u.pos.x = u.homePos.x;
+    u.pos.z = u.homePos.z;
+    u.aiState = 'lane';
+  }
+}
+
+// ---------------- 技能释放 ----------------
+function leadAim(u, target, s) {
+  const spd = target._moveSpeed || 0;
+  let lead = 0;
+  if (spd > 0.5) {
+    const projSpeed = s.speed || 0;
+    if (projSpeed > 0) {
+      const d = unitDistance(u, target);
+      lead = Math.min(2.6, (d / projSpeed) * spd * 0.85);
+    } else {
+      lead = Math.min(1.8, spd * 0.3);
+    }
+    if (s.delay) lead += spd * s.delay * 0.9;
+  }
+  return {
+    x: target.pos.x + Math.sin(target.facing || 0) * lead,
+    z: target.pos.z + Math.cos(target.facing || 0) * lead,
+  };
+}
+
+function tryCastV2(u, target) {
+  if (u.aiCastCd > 0 || isStunned(u)) return;
+  const sk = u.def.skills;
+  const d = unitDistance(u, target);
+  const myHp = u.hp / u.maxHp;
+  const isHero = target.kind === 'hero';
+  const tgtHp = isHero ? target.hp / target.maxHp : 1;
+
+  // 治疗：有残血队友或自己告急
+  if (u.role === '辅助') {
+    for (let i = 0; i < 4; i++) {
+      if (sk[i].type !== 'heal' || !skillReady(u, i)) continue;
+      const r = sk[i].radius || 7;
+      const hurt = S.heroes.some((h) => h.alive && h.team === u.team
+        && h.hp / h.maxHp < 0.6 && unitDistance(u, h) < r);
+      if (hurt || myHp < 0.45) {
+        castSkill(u, i, { x: u.pos.x, z: u.pos.z });
+        u.aiCastCd = 1.0;
+        return;
+      }
+    }
+  }
+
+  // 保命：血线危险时护盾 / 朝家位移
+  if (myHp < 0.3) {
+    for (let i = 0; i < 4; i++) {
+      const t = sk[i].type;
+      if ((t === 'buff' || t === 'dash') && skillReady(u, i)) {
+        castSkill(u, i, t === 'dash'
+          ? { x: u.pos.x + (u.homePos.x - u.pos.x) * 0.4, z: u.pos.z + (u.homePos.z - u.pos.z) * 0.4 }
+          : { x: u.pos.x, z: u.pos.z });
+        u.aiCastCd = 0.8;
+        return;
+      }
+    }
+  }
+
+  // 攻击技能：R → Q
+  for (let i = 3; i >= 0; i--) {
+    const s = sk[i];
+    if (!skillReady(u, i)) continue;
+    if (s.type === 'heal') continue;
+
+    if (s.type === 'buff') {
+      // 交战或血量受威胁时开
+      if ((isHero && d < u.range + 5) || myHp < 0.6) {
+        castSkill(u, i, { x: u.pos.x, z: u.pos.z });
+        u.aiCastCd = 0.9;
+        return;
+      }
+      continue;
+    }
+
+    const range = s.range || s.radius || 4;
+
+    if (s.type === 'dash') {
+      // 刺客连招：突进接爆发；血量危险不突
+      if (isHero && myHp > 0.45 && d > u.range + target.radius && d <= range * 0.9) {
+        castSkill(u, i, { x: target.pos.x, z: target.pos.z });
+        u.aiCastCd = 0.6;
+        return;
+      }
+      continue;
+    }
+
+    // 大招门槛：只对英雄或破盾水晶；预估伤害能造成击杀或命中 2+ 英雄
+    if (s.ult) {
+      const est = (s.dmg || 0) * (1 + (u.level - 1) * 0.085) * 0.6;
+      const crowd = heroEnemiesNear(target.pos, u.team, (s.radius || 5) + 2).length;
+      const finisher = isHero && target.hp < est * T2.ultHpMul;
+      const crystalKill = target.kind === 'crystal' && !target.shielded;
+      if (!(finisher || crowd >= 2 || crystalKill)) continue;
+    }
+
+    if (d <= range * 0.95 + (target.radius || 0)) {
+      castSkill(u, i, leadAim(u, target, s));
+      u.aiCastCd = 0.55;
+      return;
+    }
+  }
+}
+
+// ---------------- v2 主循环（v1 决策骨架 + v2 技能/走位/回城层） ----------------
+function updateHeroAIv2(u, dt) {
+  if (!u.alive || u.isPlayer) return;
+  u.aiCastCd = Math.max(0, (u.aiCastCd || 0) - dt);
+  u.kiteDir = null;
+
+  // 回城通道（比 v1 走路回家快得多）
+  if (u.aiRecall && T2.useRecall !== false) { tickRecallAI(u, dt); return; }
+
+  const myHp = u.hp / u.maxHp;
+  const b = basePos(u);
+  const atBase = Math.hypot(u.pos.x - b.x, u.pos.z - b.z) < 11;
+
+  // 血量偏低且附近无威胁 → 原地回城
+  if (T2.useRecall !== false && !atBase && myHp < T2.recallHp
+    && heroEnemiesNear(u.pos, u.team, T2.recallGuard).length === 0) {
+    startRecallAI(u);
+    return;
+  }
+
+  // 撤退状态（v1 语义）
+  if (u.aiState === 'retreat') {
+    if (myHp > 0.85 || (atBase && myHp > 0.7)) {
+      u.aiState = 'lane';
+    } else if (!atBase) {
+      retreat(u);
+      if (T2.useExecMove !== false) execMove(u);
+      return;
+    } else {
+      u.aiTarget = null;
+      u.dest = null;
+      return;
+    }
+  }
+
+  // 决策节流（v2 反应更快）
+  u.aiTimer -= dt;
+  if (u.aiTimer > 0) {
+    if (u.aiTarget && u.aiTarget.alive) tryCast(u, u.aiTarget);
+    if (T2.useExecMove !== false) execMove(u);
+    return;
+  }
+  u.aiTimer = T2.thinkMin + Math.random() * T2.thinkVar;
+
+  // ---- v1 决策主体 ----
+  // 残血敌人追杀
+  const lowEnemy = heroEnemiesNear(u.pos, u.team, 10).find((h) => h.hp / h.maxHp < 0.25);
+  if (lowEnemy && myHp > 0.5 && !isHiddenFrom(lowEnemy, u)) {
+    u.aiTarget = lowEnemy;
+    u.dest = null;
+    execMove(u);
+    return;
+  }
+
+  if (u.role === '辅助') supportLogic(u);
+  else if (u.role === '刺客' || u.lane === 'jungle') jungleLogic(u);
+  else laneLogic(u);
+
+  if (T2.useExecMove !== false) execMove(u);
 }

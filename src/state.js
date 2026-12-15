@@ -18,6 +18,7 @@ export const S = {
   projectiles: [],
   zones: [],
   floaters: [],
+  dangers: [], // 敌方延迟爆发/持续伤害区的预警登记，供 AI 预判躲避
 
   player: null,
   mouseWorld: { x: 0, z: 0 },
