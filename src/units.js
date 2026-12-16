@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { S } from './state.js';
+import { S, rnd } from './state.js';
 import { HEROES, MAP, TEAM_COLOR, lanePathFor, towersFor } from './data.js';
 import { makeHeroModel, makeMinionModel, makeTowerModel, makeCrystalModel, makeMonsterModel, updateModelVisual } from './models.js';
 import { attackAnimDuration } from './heroArt.js';
@@ -52,7 +52,7 @@ export function spawnHero(def, team, isPlayer, laneId) {
     atkTimer: 0, skillCds: [0, 0, 0, 0], buffs: [], shield: 0, shieldT: 0,
     slowPct: 0, slowT: 0, stunT: 0, stealthT: 0,
     anim: {
-      t: Math.random() * 5, run: 0, atk: 0, atkMax: 0.42, cast: 0, castMax: 0.55, castSkill: 0,
+      t: rnd() * 5, run: 0, atk: 0, atkMax: 0.42, cast: 0, castMax: 0.55, castSkill: 0,
       dead: 0, hitT: 0, hitMax: 0.24, hitDir: 0, spawnT: 1, combo: 0, dashT: 0,
       _deathFx: null, _spawnFx: false,
     },
@@ -75,7 +75,7 @@ export function spawnMinion(team, laneId, type = 'melee', wave = 0) {
   const path = lanePathFor(team, laneId);
   const start = path[0];
   const model = makeMinionModel(team, type);
-  const jitter = (Math.random() - 0.5) * 3.2;
+  const jitter = (rnd() - 0.5) * 3.2;
   const pos = new THREE.Vector3(start.x + jitter, 0, start.z + jitter);
   model.group.position.copy(pos);
   S.scene.add(model.group);
@@ -87,9 +87,9 @@ export function spawnMinion(team, laneId, type = 'melee', wave = 0) {
     alive: true, hp: hpBase + wave * 48, maxHp: hpBase + wave * 48,
     armor: type === 'siege' ? 26 : 8, ad: dmgBase + wave * 4.0,
     speed: type === 'siege' ? 3.5 : 5.2, range: type === 'melee' ? 1.9 : type === 'siege' ? 7 : 6,
-    atkSpeed: type === 'siege' ? 1.5 : 1.1, atkTimer: Math.random() * 0.5,
+    atkSpeed: type === 'siege' ? 1.5 : 1.1, atkTimer: rnd() * 0.5,
     buffs: [], shield: 0, shieldT: 0, slowPct: 0, slowT: 0, stunT: 0,
-    anim: { t: Math.random() * 9, run: 0, atk: 0, cast: 0, dead: 0, hitT: 0 },
+    anim: { t: rnd() * 9, run: 0, atk: 0, cast: 0, dead: 0, hitT: 0 },
     path, pathIndex: 1, aiTarget: null, _moveSpeed: 0, deadT: 0,
     inBush: false, hidden: false, lastHitBy: null,
   };
@@ -107,7 +107,7 @@ export function spawnTower(team, laneId, tier, x, z) {
     id: uid++, team, kind: 'tower', lane: laneId, tier, pos, model,
     radius: 2.3, height: 9, alive: true,
     hp: 2700, maxHp: 2700, armor: 36, ad: 190, range: 10.5, atkSpeed: 0.95,
-    atkTimer: 0, buffs: [], shield: 0, stunT: 0, anim: { t: Math.random() * 6, dead: 0 },
+    atkTimer: 0, buffs: [], shield: 0, stunT: 0, anim: { t: rnd() * 6, dead: 0 },
     aiTarget: null, deadT: 0, _moveSpeed: 0,
   };
   S.units.push(u);
@@ -147,7 +147,7 @@ export function spawnCamp(camp, count) {
       id: uid++, team: 2, kind: 'monster', campId: camp.id, pos, model,
       radius: camp.kind === 'golem' ? 1.3 : 1.0, height: 2.4, alive: true,
       hp, maxHp: hp, armor: 25, ad: 65, range: 3.2, atkSpeed: 0.8, atkTimer: 0,
-      speed: 4.6, buffs: [], shield: 0, stunT: 0, anim: { t: Math.random() * 6, dead: 0, run: 0, atk: 0 },
+      speed: 4.6, buffs: [], shield: 0, stunT: 0, anim: { t: rnd() * 6, dead: 0, run: 0, atk: 0 },
       homePos: pos.clone(), aiTarget: null, deadT: 0, leash: 9, _moveSpeed: 0,
       buff: camp.buff, camp,
     };
@@ -497,7 +497,7 @@ export function attackTarget(u, target, opts = {}) {
       type: u.kind === 'hero' && (u.def.weapon === 'bow' || u.def.weapon === 'crossbow') ? 'arrow' : 'orb',
       trail: u.kind === 'hero',
     });
-    SFX.cast && u.kind === 'hero' && Math.random() < 0.4 && SFX.cast('magic');
+    SFX.cast && u.kind === 'hero' && rnd() < 0.4 && SFX.cast('magic');
   }
   return true;
 }
@@ -537,7 +537,7 @@ export function updateProjectiles(dt) {
     p.pos.y += (dy / len) * step;
     p.pos.z += (dz / len) * step;
     p.mesh.position.copy(p.pos);
-    if (p.trail && Math.random() < 0.9) {
+    if (p.trail && rnd() < 0.9) {
       spawnParticles(p.pos, { count: 1, color: p.color, speed: 0.6, lifeTime: 0.28, size: 0.22, yOff: 0, gravity: 0, spread: 0.1 });
     }
   }
@@ -818,7 +818,7 @@ export function updateUnits(dt) {
   for (const u of S.heroes) {
     if (!u.alive || u._moveSpeed < 0.5) continue;
     const heavy = u.def.scale > 1.1 ? 1.7 : 1;
-    if (Math.random() < dt * 6) {
+    if (rnd() < dt * 6) {
       spawnParticles(u.pos, {
         count: heavy > 1 ? 2 : 1, color: u.def.accent || (u.team === 0 ? 0x8fd8ff : 0xffb0a0),
         speed: 0.8 * heavy, lifeTime: 0.55, size: 0.22 * heavy, yOff: 0.08,

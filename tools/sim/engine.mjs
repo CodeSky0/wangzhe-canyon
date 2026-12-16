@@ -41,7 +41,7 @@ export {
   updateUnits, updateCamps, cleanupUnits, attackTarget, isStunned,
   unitDistance, moveSpeedOf, levelUp, addBuff, updateCrystalShields,
 } from './src/units.js';
-export { castSkill, skillReady, updateSkills, isCasting } from './src/skills.js';
+export { castSkill, skillReady, updateSkills, isCasting, clearSkillFX } from './src/skills.js';
 export { updateAI, assignLane } from './src/ai.js';
 export { setAiTune, aiTune, setAiTuneV3, aiTuneV3 } from './src/ai.js';
 `,
@@ -102,7 +102,19 @@ export async function aiTune() {
 const DT = 1 / 30;
 const MAX_GAME_TIME = 20 * 60;
 
-export async function playGame({ seed = 1, blueVer = 1, redVer = 1, maxTime = MAX_GAME_TIME, trace = false } = {}) {
+export async function playGame(opts = {}) {
+  const seed = (opts.seed ?? 1) >>> 0;
+  const _orig = Math.random;
+  // 用 seed 派生的伪随机替换全局 Math.random：同 seed 完全可复现，便于配对评估
+  Math.random = mulberry32((seed * 2654435761) >>> 0);
+  try {
+    return await _playGame(opts);
+  } finally {
+    Math.random = _orig;
+  }
+}
+
+async function _playGame({ seed = 1, blueVer = 1, redVer = 1, maxTime = MAX_GAME_TIME, trace = false } = {}) {
   const E = await getEngine();
   const { S, HEROES, spawnCrystal, spawnTower, spawnHero, spawnCamp, spawnBoss } = E;
   const { assignLane } = E;
@@ -119,6 +131,10 @@ export async function playGame({ seed = 1, blueVer = 1, redVer = 1, maxTime = MA
   S.dangers = [];
   S.scene = { add: () => {}, remove: () => {} };
   S.hud = {};
+  // 清理技能层模块级残留（pending/zones/shots），避免跨局污染导致不可复现
+  if (E.clearSkillFX) E.clearSkillFX();
+  // 注入按 seed 的游戏随机流：所有战斗逻辑经 rnd() 走它，与 three 内部随机解耦
+  S.rng = mulberry32(((seed >>> 0) ^ 0xC0FFEE) >>> 0);
 
   spawnCrystal(0); spawnCrystal(1);
   for (const lane of MAP.lanes) {

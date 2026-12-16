@@ -46,4 +46,13 @@ export const S = {
   fx: {},
 
   lastKill: null,
+
+  // 可复现随机源：仿真训练时由引擎按 seed 注入 mulberry32；
+  // 真实游戏保持 null，rnd() 回落到 Math.random（保留天然随机性/趣味）。
+  rng: null,
 };
+
+// 游戏逻辑统一随机入口：优先用注入的种子随机流，否则用 Math.random
+export function rnd() {
+  return S.rng ? S.rng() : Math.random();
+}

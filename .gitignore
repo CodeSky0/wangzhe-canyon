@@ -7,3 +7,4 @@ shots/
 .trae-html-share-packages/
 tools/sim/.engine.mjs
 tools/sim/.engine.*.mjs
+tools/sim/tuned_*.json

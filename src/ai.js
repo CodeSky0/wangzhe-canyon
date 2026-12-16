@@ -1,4 +1,4 @@
-import { S } from './state.js';
+import { S, rnd } from './state.js';
 import { MAP, lanePathFor, towersFor } from './data.js';
 import {
   nearestEnemy, nearestAlly, unitDistance, isHiddenFrom, isStunned, moveSpeedOf,
@@ -329,7 +329,7 @@ function updateHeroAIv1(u, dt) {
     if (u.aiTarget && u.aiTarget.alive) tryCast(u, u.aiTarget);
     return;
   }
-  u.aiTimer = 0.35 + Math.random() * 0.3;
+  u.aiTimer = 0.35 + rnd() * 0.3;
 
   // 残血敌人追杀
   const lowEnemy = heroEnemiesNear(u.pos, u.team, 10).find((h) => h.hp / h.maxHp < 0.25);
@@ -424,7 +424,7 @@ function dangerVector(u) {
     const rr = r + margin;
     if (d >= rr) return;
     const k = (rr - d) / rr;
-    if (d < 0.05) { vx += (Math.random() - 0.5) * 2; vz += (Math.random() - 0.5) * 2; }
+    if (d < 0.05) { vx += (rnd() - 0.5) * 2; vz += (rnd() - 0.5) * 2; }
     else { vx += (dx / d) * k; vz += (dz / d) * k; }
     hit = true;
   };
@@ -672,7 +672,7 @@ function updateHeroAIv2(u, dt) {
     if (T2.useExecMove !== false) execMove(u);
     return;
   }
-  u.aiTimer = T2.thinkMin + Math.random() * T2.thinkVar;
+  u.aiTimer = T2.thinkMin + rnd() * T2.thinkVar;
 
   // ---- v1 决策主体 ----
   // 残血敌人追杀
@@ -873,6 +873,9 @@ function updateHeroAIv3(u, dt) {
   if (!u.alive || u.isPlayer) return;
   u.aiCastCd = Math.max(0, (u.aiCastCd || 0) - dt);
   u.kiteDir = null;
+  // 动态难度强度（真实游戏由 main.js 计算；训练/无头仿真为 null → 1，保持纯参数强度）
+  const I = S.aiDDA ? (S.aiDDA[u.team] || 1) : 1;
+  const per = u.aiPersona; // 趣味人格 {aggr,risk}，真实游戏开局生成；仿真为 undefined
 
   // 回城中
   if (u.aiRecall) { tickRecallAI(u, dt); return; }
@@ -914,17 +917,22 @@ function updateHeroAIv3(u, dt) {
     execMove(u);
     return;
   }
-  u.aiTimer = T3.thinkMin + Math.random() * T3.thinkVar;
+  u.aiTimer = (T3.thinkMin + rnd() * T3.thinkVar) / Math.max(0.6, I);
 
   const ratio = localPowerRatio(u, T3.fightRange);
   const ranged = (u.range || 0) > 4;
   // 交战半径收敛到「射程附近」，避免跨图深追导致放弃推塔
   const engageR = Math.max((u.range || 0) + 3, 7);
+  // 强度/人格调节：I>1 更激进更果断，I<1 更保守
+  const agg = I * (per ? per.aggr : 1);
+  const outnumRatio = T3.outnumRatio / Math.max(0.7, agg);
+  const advRatio = T3.advRatio / Math.max(0.7, agg);
+  const engageHp = T3.engageHp / Math.max(0.7, agg);
 
   // 6) 被攻击优先应对
   if (u.lastHitBy && u.lastHitT > 0 && u.lastHitBy.alive
     && unitDistance(u, u.lastHitBy) < u.range + 3.5 && !isHiddenFrom(u.lastHitBy, u)) {
-    if (ratio >= T3.outnumRatio || myHp > 0.62 || u.lastHitBy.hp / u.lastHitBy.maxHp < 0.3) {
+    if (ratio >= outnumRatio || myHp > 0.62 || u.lastHitBy.hp / u.lastHitBy.maxHp < 0.3) {
       engage(u, u.lastHitBy);
     } else {
       retreatToAlly(u);
@@ -944,12 +952,14 @@ function updateHeroAIv3(u, dt) {
   }
 
   // 7) 射程附近有敌方英雄 → 就地集火（不跨图深追，保证持续推塔）
+  // 趣味「犹豫/失误」：仅在动态难度开启时生效，制造人类般波动、给玩家空间
+  const lapse = !!S.aiDDA && rnd() < 0.07 * (per ? per.risk : 0.5) * (1.4 - Math.min(1.3, I));
   const engageHeroes = heroEnemiesNear(u.pos, u.team, engageR);
-  if (engageHeroes.length) {
+  if (!lapse && engageHeroes.length) {
     const focus = bestEnemyHero(u, engageR);
-    const outnumbered = ratio < T3.outnumRatio;
-    const favorable = ratio >= T3.advRatio;
-    const canKill = focus && focus.hp / focus.maxHp < 0.32 && myHp > T3.engageHp;
+    const outnumbered = ratio < outnumRatio;
+    const favorable = ratio >= advRatio;
+    const canKill = focus && focus.hp / focus.maxHp < 0.32 && myHp > engageHp;
 
     // 可斩杀：果断追击（execMove 会自动规避塔与危险区）
     if (canKill && !outnumbered) { engage(u, focus); return; }

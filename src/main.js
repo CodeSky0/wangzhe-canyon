@@ -46,6 +46,47 @@ let skillClickBlockUntil = 0;
 // 全局 AI 版本：3 = v3 强化决策层（集火/风筝拉扯/交战筛选/协防/推进/水晶收官）
 const AI_VERSION = 3;
 
+// 动态难度（DDA）：遇强则强、遇弱则弱。AI 队伍落后时强度上升、领先时收力；
+// 并结合玩家 KDA 微调对手强度；带轻微噪声，保持对局趣味与变数。
+const DDA_ENABLED = true;
+const DDA_MIN = 0.75;
+const DDA_MAX = 1.3;
+const ddaState = [1, 1];
+let ddaTimer = 0;
+
+function teamStrength(team) {
+  let lvl = 0;
+  for (const h of S.heroes) if (h.alive && h.team === team) lvl += h.level;
+  const towersDone = S.towersDown[1 - team] || 0; // 本队推掉的敌塔数
+  return lvl + (S.kills[team] || 0) * 1.2 + towersDone * 3.0;
+}
+
+function updateDDA(dt) {
+  if (!DDA_ENABLED) return;
+  const clamp = (v) => Math.max(DDA_MIN, Math.min(DDA_MAX, v));
+  const s0 = teamStrength(0), s1 = teamStrength(1);
+  // 落后方强度上升、领先方收力（橡皮筋）
+  let t0 = 1 + 0.006 * (s1 - s0);
+  let t1 = 1 + 0.006 * (s0 - s1);
+  // 玩家（team0）越强，敌方(team1)越强：遇强则强、遇弱则弱
+  if (S.player) {
+    const kda = (S.player.kills + 1) / (S.player.deaths + 1);
+    t1 += 0.09 * Math.max(-1, Math.min(2, kda - 1));
+  }
+  t0 = clamp(t0); t1 = clamp(t1);
+  // 平滑过渡 + 轻微随机波动（趣味）
+  const k = Math.min(1, dt * 0.8);
+  ddaState[0] += (t0 - ddaState[0]) * k;
+  ddaState[1] += (t1 - ddaState[1]) * k;
+  ddaTimer -= dt;
+  if (ddaTimer <= 0) {
+    ddaTimer = 1.5;
+    ddaState[0] = clamp(ddaState[0] + (Math.random() - 0.5) * 0.06);
+    ddaState[1] = clamp(ddaState[1] + (Math.random() - 0.5) * 0.06);
+  }
+  S.aiDDA = [ddaState[0], ddaState[1]];
+}
+
 const canvasEl = () => document.getElementById('gl');
 
 // ---------------- 设备与触屏 ----------------
@@ -598,12 +639,14 @@ function startGame(heroId) {
     const lane = assignLane(h, 0, usedA);
     const u = spawnHero(h, 0, false, lane);
     u.aiVer = AI_VERSION;
+    u.aiPersona = { aggr: 0.85 + Math.random() * 0.3, risk: Math.random() };
   }
   const usedB = [];
   for (const h of enemies) {
     const lane = assignLane(h, 1, usedB);
     const u = spawnHero(h, 1, false, lane);
     u.aiVer = AI_VERSION;
+    u.aiPersona = { aggr: 0.85 + Math.random() * 0.3, risk: Math.random() };
     u.aiState = 'lane';
   }
 
@@ -670,6 +713,7 @@ function simulate(dt) {
   updateWorld(dt);
   updateAimWorld();
   updatePlayer(dt);
+  updateDDA(dt);
   updateAI(dt);
   updateUnits(dt);
   updateSkills(dt);

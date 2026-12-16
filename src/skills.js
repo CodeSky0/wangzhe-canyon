@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { S } from './state.js';
+import { S, rnd } from './state.js';
 import {
   damage, healUnit, addBuff, nearestEnemy, nearestAlly, enemiesInRadius, unitDistance,
   faceTo, isStunned, attackDamage,
@@ -446,8 +446,8 @@ export function updateSkills(dt) {
     if (z.follow) z.disc.material.opacity = 0.16 * Math.max(0, k);
     else z.disc.material.opacity = 0.22 * Math.max(0.15, k);
     z.ring.material.opacity = 0.3 * Math.max(0, k);
-    if (Math.random() < dt * 10) {
-      spawnParticles(V(z.pos.x + (Math.random() - 0.5) * z.radius * 1.4, z.pos.z + (Math.random() - 0.5) * z.radius * 1.4), {
+    if (rnd() < dt * 10) {
+      spawnParticles(V(z.pos.x + (rnd() - 0.5) * z.radius * 1.4, z.pos.z + (rnd() - 0.5) * z.radius * 1.4), {
         count: 1, color: z.color, speed: 2.2, lifeTime: 0.55, size: 0.34, yOff: 0.1, gravity: 1.2, up: 1.2,
       });
     }
