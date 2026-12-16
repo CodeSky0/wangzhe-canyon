@@ -348,7 +348,9 @@ function updateHeroAIv1(u, dt) {
 export function updateAI(dt) {
   for (const u of S.heroes) {
     if (u.isPlayer || !u.alive) continue;
-    if ((u.aiVer || 1) >= 2) updateHeroAIv2(u, dt);
+    const ver = u.aiVer || 1;
+    if (ver >= 3) updateHeroAIv3(u, dt);
+    else if (ver >= 2) updateHeroAIv2(u, dt);
     else updateHeroAIv1(u, dt);
   }
 }
@@ -687,4 +689,307 @@ function updateHeroAIv2(u, dt) {
   else laneLogic(u);
 
   if (T2.useExecMove !== false) execMove(u);
+}
+
+/* ================================================================
+ * v3 强化AI：在 v2 的走位/技能层之上，重做「交战选择 / 集火 /
+ * 协防 / 抱团 / 推进收尾」决策层。核心思想：
+ *   - 只在局部不亏（人数/战力占优，或可斩杀）时开战，避免送人头；
+ *   - 集火对方最脆、最残血的英雄，优先秒杀 carry；
+ *   - 不利时边打边退（远程风筝），绝不深追进塔；
+ *   - 己方塔被推时回防；中期抱团推进；水晶破盾后集火收尾。
+ * 通过 u.aiVer >= 3 启用。参数集中到 T3，可由自对弈训练器优化。
+ * ================================================================ */
+
+const T3 = {
+  thinkMin: 0.10,        // 决策间隔下限（秒）
+  thinkVar: 0.10,        // 决策间隔抖动
+  fightRange: 13,        // 交战感知半径
+  retreatHp: 0.26,       // 周围有敌时低于此血线触发撤退
+  recallHp: 0.22,        // 安全时低于此血线原地回城
+  recallGuard: 10,       // 回城要求附近无敌英雄半径
+  engageHp: 0.42,        // 主动进攻所需最低血量
+  advRatio: 1.0,         // 战力比达到此值视为有利可开团
+  outnumRatio: 0.82,     // 战力比低于此值视为劣势，避免开团
+  pokeHp: 0.5,           // 远程劣势时仍可消耗的血线
+  kiteKeep: 0.82,        // 远程保持射程比例（越大越远，1=射程边缘）
+  diveHp: 0.64,          // 越塔/无兵线挡塔时允许的最低血量
+  siegeAdvRatio: 1.05,   // 无兵线时推水晶所需的战力比
+  ultFinishMul: 1.15,    // 大招斩杀预估倍率门槛
+  focusCarry: 22,        // 集火脆皮 carry 的评分加成
+};
+
+export function setAiTuneV3(partial) {
+  Object.assign(T3, partial);
+}
+
+export function aiTuneV3() {
+  return T3;
+}
+
+// ---------- v3 辅助 ----------
+function nearestEnemyMinion(u, pos, radius) {
+  let best = null, bd = radius;
+  for (const m of S.minions) {
+    if (!m.alive || m.team === u.team) continue;
+    const d = Math.hypot(m.pos.x - pos.x, m.pos.z - pos.z);
+    if (d < bd) { bd = d; best = m; }
+  }
+  return best;
+}
+
+// 本路推进/守塔/收尾：守本路塔 → 随兵推塔 → 水晶破盾收尾。
+// 返回 true 表示已给出目标/目的地。
+function laneAdvance(u) {
+  // (a) 就近的己方塔受围攻 → 回防清兵/反击
+  let ownTower = null, od = 30;
+  for (const s of S.structures) {
+    if (!s.alive || s.kind !== 'tower' || s.team !== u.team) continue;
+    const d = unitDistance(u, s);
+    if (d >= od) continue;
+    const threat = nearestEnemyMinion(u, s.pos, s.range + 5)
+      || heroEnemiesNear(s.pos, u.team, s.range + 5).filter((h) => !isHiddenFrom(h, u))[0];
+    if (threat) { od = d; ownTower = s; }
+  }
+  if (ownTower) {
+    const threat = nearestEnemyMinion(u, ownTower.pos, ownTower.range + 5)
+      || heroEnemiesNear(ownTower.pos, u.team, ownTower.range + 5).filter((h) => !isHiddenFrom(h, u))[0];
+    if (threat) {
+      u.aiTarget = threat; u.dest = null; u.aiState = 'defend';
+      tryCast(u, threat);
+      return true;
+    }
+  }
+  // (b) 本路最近的敌方塔——把局部胜势转化为拆塔
+  let tower = null, bd = 1e9;
+  for (const s of S.structures) {
+    if (!s.alive || s.kind !== 'tower' || s.team === u.team || s.lane !== u.lane) continue;
+    const d = unitDistance(u, s);
+    if (d < bd) { bd = d; tower = s; }
+  }
+  const laneId = u.lane;
+  const crystal = S.structures.find((s) => s.kind === 'crystal' && s.team !== u.team && s.alive);
+  // (c) 无塔可推 → 水晶破盾则收尾，否则交回兜底
+  if (!tower) {
+    const hasMinion = laneMinions(u, u.team, laneId).length > 0;
+    if (crystal && !crystal.shielded && (hasMinion || localPowerRatio(u, 16) > T3.siegeAdvRatio)) {
+      u.aiTarget = crystal; u.dest = null; u.aiState = 'siege';
+      tryCast(u, crystal);
+      return true;
+    }
+    return false;
+  }
+  // (d) 塔在攻击范围内 → 拆塔 / 塔下杀敌
+  if (unitDistance(u, tower) <= u.range + tower.radius + 0.3) {
+    u.aiTarget = tower; u.dest = null; u.aiState = 'siege';
+    tryCast(u, tower);
+    return true;
+  }
+  // (e) 有兵线 → 跟兵推进；沿途优先清敌兵
+  const myMinions = laneMinions(u, u.team, laneId);
+  if (myMinions.length) {
+    const em = nearestEnemyMinion(u, u.pos, u.range + 2.5);
+    if (em) { u.aiTarget = em; u.dest = null; u.aiState = 'push'; tryCast(u, em); return true; }
+    let front = myMinions[0], best = -1e9;
+    for (const m of myMinions) {
+      const sc = (u.team === 0 ? -1 : 1) * (m.pos.x + m.pos.z);
+      if (sc > best) { best = sc; front = m; }
+    }
+    const dx = tower.pos.x - front.pos.x, dz = tower.pos.z - front.pos.z;
+    const L = Math.hypot(dx, dz) || 1;
+    u.aiTarget = null;
+    u.dest = { x: front.pos.x + (dx / L) * 2.0, z: front.pos.z + (dz / L) * 2.0 };
+    u.aiState = 'push';
+    return true;
+  }
+  return false;
+}
+
+// 攻击范围内最近的敌方防御塔
+function enemyTowerInRangeOf(u) {
+  let best = null, bd = 1e9;
+  for (const s of S.structures) {
+    if (!s.alive || s.kind !== 'tower' || s.team === u.team) continue;
+    const d = unitDistance(u, s);
+    if (d <= u.range + s.radius + 0.6 && d < bd) { bd = d; best = s; }
+  }
+  return best;
+}
+
+// 是否有己方小兵在塔下扛塔
+function towerHasMinionCover(u, tower) {
+  for (const m of S.minions) {
+    if (m.alive && m.team === u.team && unitDistance(m, tower) < tower.range + 0.8) return true;
+  }
+  return false;
+}
+
+// 局部战力比：己方(含自己) vs 敌方英雄。>1 占优，<1 劣势。
+function localPowerRatio(u, radius) {
+  const { mine, theirs } = teamPower(u, radius);
+  const score = (s) => (s.dps * 0.9 + s.hp * 0.12) + 30 * s.n;
+  return (score(mine) + 1) / (score(theirs) + 1);
+}
+
+// 集火评分：越脆、越残、越近、越是 carry 越高分
+function bestEnemyHero(u, radius) {
+  let best = null, bs = -1e9;
+  for (const h of S.heroes) {
+    if (!h.alive || h.team === u.team || isHiddenFrom(h, u)) continue;
+    const d = unitDistance(u, h);
+    if (d > radius) continue;
+    const hpR = h.hp / h.maxHp;
+    let s = 70 - d * 2.2;
+    s += (1 - hpR) * 90;                                   // 残血优先
+    if (h.role === '射手' || h.role === '法师') s += T3.focusCarry; // 脆皮 carry
+    if (h.role === '辅助') s -= 10;                         // 辅助价值略低
+    if ((h.lastHitBy && h.lastHitBy.team === u.team)) s += 8; // 已被集火
+    if (s > bs) { bs = s; best = h; }
+  }
+  return best;
+}
+
+// 撤向最近队友/基地
+function retreatToAlly(u) {
+  const ally = nearestAlly(u, 34);
+  const b = basePos(u);
+  u.aiTarget = null;
+  u.dest = ally ? { x: ally.pos.x, z: ally.pos.z } : { x: b.x, z: b.z };
+  u.aiState = 'retreat';
+}
+
+// 进攻执行：集火目标 + 走位（execMove 内含风筝/危险区/塔下规避）
+function engage(u, target) {
+  if (!target || !target.alive) return;
+  u.aiTarget = target;
+  u.dest = null;
+  u.aiState = 'fight';
+  tryCast(u, target);
+  execMove(u);
+}
+
+// ---------- v3 主循环 ----------
+function updateHeroAIv3(u, dt) {
+  if (!u.alive || u.isPlayer) return;
+  u.aiCastCd = Math.max(0, (u.aiCastCd || 0) - dt);
+  u.kiteDir = null;
+
+  // 回城中
+  if (u.aiRecall) { tickRecallAI(u, dt); return; }
+
+  const myHp = u.hp / u.maxHp;
+  const b = basePos(u);
+  const atBase = Math.hypot(u.pos.x - b.x, u.pos.z - b.z) < 11;
+
+  // 1) 低血且安全 → 回城
+  if (!atBase && myHp < T3.recallHp
+    && heroEnemiesNear(u.pos, u.team, T3.recallGuard).length === 0) {
+    startRecallAI(u);
+    return;
+  }
+
+  // 2) 撤退状态维持
+  if (u.aiState === 'retreat') {
+    if (myHp > 0.9 || (atBase && myHp > 0.72)) u.aiState = 'lane';
+    else if (!atBase) { retreat(u); execMove(u); return; }
+    else { u.aiTarget = null; u.dest = null; return; }
+  }
+
+  // 3) 低血 + 附近有敌 → 撤退
+  const enemyHeroes = heroEnemiesNear(u.pos, u.team, T3.fightRange);
+  if (myHp < T3.retreatHp && enemyHeroes.length > 0) {
+    retreat(u); execMove(u); return;
+  }
+
+  // 4) 泉水补给
+  if (atBase) {
+    if (myHp > 0.9) u.aiState = 'lane';
+    else { u.dest = null; u.aiTarget = null; u._moveSpeed = 0; return; }
+  }
+
+  // 5) 决策节流（节流期间仍可施法/走位，保持手速）
+  u.aiTimer -= dt;
+  if (u.aiTimer > 0) {
+    if (u.aiTarget && u.aiTarget.alive) tryCast(u, u.aiTarget);
+    execMove(u);
+    return;
+  }
+  u.aiTimer = T3.thinkMin + Math.random() * T3.thinkVar;
+
+  const ratio = localPowerRatio(u, T3.fightRange);
+  const ranged = (u.range || 0) > 4;
+  // 交战半径收敛到「射程附近」，避免跨图深追导致放弃推塔
+  const engageR = Math.max((u.range || 0) + 3, 7);
+
+  // 6) 被攻击优先应对
+  if (u.lastHitBy && u.lastHitT > 0 && u.lastHitBy.alive
+    && unitDistance(u, u.lastHitBy) < u.range + 3.5 && !isHiddenFrom(u.lastHitBy, u)) {
+    if (ratio >= T3.outnumRatio || myHp > 0.62 || u.lastHitBy.hp / u.lastHitBy.maxHp < 0.3) {
+      engage(u, u.lastHitBy);
+    } else {
+      retreatToAlly(u);
+      tryCast(u, u.lastHitBy);
+    }
+    return;
+  }
+
+  // 6.5) 已抵敌塔且（有兵线扛塔 / 塔残 / 自身够肉）→ 优先拆塔，不被敌英雄拉走
+  const twIn = enemyTowerInRangeOf(u);
+  if (twIn && (towerHasMinionCover(u, twIn) || twIn.hp / twIn.maxHp < 0.35
+    || (myHp > 0.5 && u.role === '坦克'))) {
+    u.aiTarget = twIn; u.dest = null; u.aiState = 'siege';
+    tryCast(u, twIn);
+    execMove(u);
+    return;
+  }
+
+  // 7) 射程附近有敌方英雄 → 就地集火（不跨图深追，保证持续推塔）
+  const engageHeroes = heroEnemiesNear(u.pos, u.team, engageR);
+  if (engageHeroes.length) {
+    const focus = bestEnemyHero(u, engageR);
+    const outnumbered = ratio < T3.outnumRatio;
+    const favorable = ratio >= T3.advRatio;
+    const canKill = focus && focus.hp / focus.maxHp < 0.32 && myHp > T3.engageHp;
+
+    // 可斩杀：果断追击（execMove 会自动规避塔与危险区）
+    if (canKill && !outnumbered) { engage(u, focus); return; }
+
+    // 有利或血量健康且非明显劣势：开团集火
+    if (!outnumbered && (favorable || myHp > 0.62)) { engage(u, focus); return; }
+
+    // 劣势：远程血够则边退边消耗，近战则撤回队友/塔下
+    if (ranged && myHp > T3.pokeHp && !outnumbered) {
+      u.aiTarget = focus; u.dest = null; u.aiState = 'poke';
+      tryCast(u, focus);
+      execMove(u);
+      return;
+    }
+    retreatToAlly(u);
+    if (focus) tryCast(u, focus);
+    return;
+  }
+
+  // 7.5) 敌方水晶破盾 → 全队直扑收尾（把「破一路」转化为胜利）
+  const ec = S.structures.find((s) => s.kind === 'crystal' && s.team !== u.team && s.alive);
+  if (ec && !ec.shielded) {
+    const dc = unitDistance(u, ec);
+    if (dc <= u.range + ec.radius + 0.4) {
+      u.aiTarget = ec; u.dest = null; u.aiState = 'siege';
+      tryCast(u, ec);
+      execMove(u);
+      return;
+    }
+    if (myHp > 0.35 || dc < 26) {
+      u.aiTarget = null; u.dest = { x: ec.pos.x, z: ec.pos.z }; u.aiState = 'siege';
+      execMove(u);
+      return;
+    }
+  }
+
+  // 8) 宏观：辅助跟团、打野清野抓人、其余随兵推塔/守本路/收尾
+  if (u.role === '辅助') supportLogic(u);
+  else if (u.role === '刺客' || u.lane === 'jungle') jungleLogic(u);
+  else if (!laneAdvance(u)) laneLogic(u); // 本路无兵可推时退回 v1 兜底
+
+  execMove(u);
 }

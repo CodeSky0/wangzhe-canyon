@@ -6,3 +6,4 @@ shots/
 *.log
 .trae-html-share-packages/
 tools/sim/.engine.mjs
+tools/sim/.engine.*.mjs

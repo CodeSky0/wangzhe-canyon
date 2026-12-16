@@ -43,6 +43,9 @@ let frames = 0, fpsAcc = 0;
 let started = false;
 let skillClickBlockUntil = 0;
 
+// 全局 AI 版本：3 = v3 强化决策层（集火/风筝拉扯/交战筛选/协防/推进/水晶收官）
+const AI_VERSION = 3;
+
 const canvasEl = () => document.getElementById('gl');
 
 // ---------------- 设备与触屏 ----------------
@@ -593,12 +596,14 @@ function startGame(heroId) {
   const usedA = [];
   for (const h of allies) {
     const lane = assignLane(h, 0, usedA);
-    spawnHero(h, 0, false, lane);
+    const u = spawnHero(h, 0, false, lane);
+    u.aiVer = AI_VERSION;
   }
   const usedB = [];
   for (const h of enemies) {
     const lane = assignLane(h, 1, usedB);
     const u = spawnHero(h, 1, false, lane);
+    u.aiVer = AI_VERSION;
     u.aiState = 'lane';
   }
 

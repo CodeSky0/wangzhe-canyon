@@ -4,6 +4,7 @@
 import { build } from 'esbuild';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { threadId } from 'node:worker_threads';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const stubDir = (m) => path.join(here, 'stubs', m);
@@ -42,7 +43,7 @@ export {
 } from './src/units.js';
 export { castSkill, skillReady, updateSkills, isCasting } from './src/skills.js';
 export { updateAI, assignLane } from './src/ai.js';
-export { setAiTune, aiTune } from './src/ai.js';
+export { setAiTune, aiTune, setAiTuneV3, aiTuneV3 } from './src/ai.js';
 `,
         resolveDir: path.join(here, '..', '..'),
       },
@@ -52,10 +53,15 @@ export { setAiTune, aiTune } from './src/ai.js';
       write: false,
       plugins: [stubPlugin],
     }).then(async (r) => {
-      const out = path.join(here, '.engine.mjs');
+      // 每个进程/线程写独立文件，避免多 worker 并发写同一文件导致损坏
+      const out = path.join(here, `.engine.${process.pid}_${threadId}.mjs`);
       const fs = await import('node:fs');
       fs.writeFileSync(out, r.outputFiles[0].contents);
-      return import(out);
+      try {
+        return await import(out);
+      } finally {
+        try { fs.unlinkSync(out); } catch { /* 忽略清理失败 */ }
+      }
     });
   }
   return modPromise;
