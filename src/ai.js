@@ -467,10 +467,12 @@ function execMove(u) {
   u.kiteDir = null;
   const target = u.aiTarget && u.aiTarget.alive ? u.aiTarget : null;
   const ranged = (u.range || 0) > 4;
+  const v3 = (u.aiVer || 1) >= 3;
+  const kiteKeep = v3 ? tv(u, 'kiteKeep') : T2.kiteKeep;
 
   // 远程拉扯：保持射程边缘，目标过近时后撤
   if (target && ranged && (target.kind === 'hero' || target.kind === 'tower' || target.isBoss)) {
-    const keep = u.range * T2.kiteKeep + target.radius;
+    const keep = u.range * kiteKeep + target.radius;
     const d = unitDistance(u, target);
     if (d < keep - 1.5) {
       const away = norm(u.pos.x - target.pos.x, u.pos.z - target.pos.z);
@@ -489,7 +491,7 @@ function execMove(u) {
   if (td && !td.tank) {
     const myHp = u.hp / u.maxHp;
     const chasingHero = target && target.kind === 'hero';
-    if (myHp < T2.diveHp || !chasingHero || (target && target.hp / target.maxHp > 0.5 && theirsStrong(u))) {
+    if (myHp < (v3 ? tv(u, 'diveHp') : T2.diveHp) || !chasingHero || (target && target.hp / target.maxHp > 0.5 && theirsStrong(u))) {
       const away = norm(u.pos.x - td.tower.pos.x, u.pos.z - td.tower.pos.z);
       u.kiteDir = u.kiteDir ? norm(u.kiteDir.x + away.x * 1.5, u.kiteDir.z + away.z * 1.5) : away;
     }
@@ -717,6 +719,15 @@ const T3 = {
   siegeAdvRatio: 1.05,   // 无兵线时推水晶所需的战力比
   ultFinishMul: 1.15,    // 大招斩杀预估倍率门槛
   focusCarry: 22,        // 集火脆皮 carry 的评分加成
+  // 分角色参数覆盖（未覆盖的键回落到上面的全局值）。让射手/法师更保守，刺客/坦克更敢进。
+  role: {
+    射手: { retreatHp: 0.32, engageHp: 0.5, kiteKeep: 0.9, diveHp: 0.5 },
+    法师: { retreatHp: 0.3, engageHp: 0.48, kiteKeep: 0.88, diveHp: 0.52 },
+    刺客: { retreatHp: 0.22, engageHp: 0.34, diveHp: 0.76 },
+    坦克: { retreatHp: 0.2, engageHp: 0.38, diveHp: 0.8 },
+    辅助: { retreatHp: 0.34, engageHp: 0.46, kiteKeep: 0.85, diveHp: 0.45 },
+    战士: { retreatHp: 0.24, engageHp: 0.4, diveHp: 0.68 },
+  },
 };
 
 export function setAiTuneV3(partial) {
@@ -725,6 +736,12 @@ export function setAiTuneV3(partial) {
 
 export function aiTuneV3() {
   return T3;
+}
+
+// 读取 v3 参数：优先该英雄角色的覆盖值，否则全局默认
+function tv(u, key) {
+  const r = T3.role && T3.role[u.role];
+  return r && r[key] != null ? r[key] : T3[key];
 }
 
 // ---------- v3 辅助 ----------
@@ -900,7 +917,7 @@ function updateHeroAIv3(u, dt) {
 
   // 3) 低血 + 附近有敌 → 撤退
   const enemyHeroes = heroEnemiesNear(u.pos, u.team, T3.fightRange);
-  if (myHp < T3.retreatHp && enemyHeroes.length > 0) {
+  if (myHp < tv(u, 'retreatHp') && enemyHeroes.length > 0) {
     retreat(u); execMove(u); return;
   }
 
@@ -925,9 +942,9 @@ function updateHeroAIv3(u, dt) {
   const engageR = Math.max((u.range || 0) + 3, 7);
   // 强度/人格调节：I>1 更激进更果断，I<1 更保守
   const agg = I * (per ? per.aggr : 1);
-  const outnumRatio = T3.outnumRatio / Math.max(0.7, agg);
-  const advRatio = T3.advRatio / Math.max(0.7, agg);
-  const engageHp = T3.engageHp / Math.max(0.7, agg);
+  const outnumRatio = tv(u, 'outnumRatio') / Math.max(0.7, agg);
+  const advRatio = tv(u, 'advRatio') / Math.max(0.7, agg);
+  const engageHp = tv(u, 'engageHp') / Math.max(0.7, agg);
 
   // 6) 被攻击优先应对
   if (u.lastHitBy && u.lastHitT > 0 && u.lastHitBy.alive
@@ -968,7 +985,7 @@ function updateHeroAIv3(u, dt) {
     if (!outnumbered && (favorable || myHp > 0.62)) { engage(u, focus); return; }
 
     // 劣势：远程血够则边退边消耗，近战则撤回队友/塔下
-    if (ranged && myHp > T3.pokeHp && !outnumbered) {
+    if (ranged && myHp > tv(u, 'pokeHp') && !outnumbered) {
       u.aiTarget = focus; u.dest = null; u.aiState = 'poke';
       tryCast(u, focus);
       execMove(u);
