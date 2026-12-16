@@ -16,6 +16,7 @@ import {
 } from './units.js';
 import { castSkill, updateSkills, skillReady } from './skills.js';
 import { updateAI, assignLane } from './ai.js';
+import { WINPROB_W } from './winprobModel.js';
 import { initAudio, SFX } from './audio.js';
 import {
   initSelect, initGameHud, updateHud, setTeamPreview, togglePause, announce, HUD,
@@ -61,13 +62,38 @@ function teamStrength(team) {
   return lvl + (S.kills[team] || 0) * 1.2 + towersDone * 3.0;
 }
 
+// 线性胜率打分器：输入团队状态特征 → 预测该队胜率（真实游戏用于 DDA 力度）
+function winProb(team) {
+  if (!WINPROB_W || WINPROB_W.length !== 6) return 0.5;
+  const opp = 1 - team;
+  let lvl = 0, hp = 0, alive = 0, olvl = 0, ohp = 0, oalive = 0;
+  for (const h of S.heroes) {
+    if (h.team === team) { lvl += h.level; if (h.alive) { alive++; hp += h.hp / h.maxHp; } }
+    else if (h.team === opp) { olvl += h.level; if (h.alive) { oalive++; ohp += h.hp / h.maxHp; } }
+  }
+  const towersAdv = (S.towersDown[opp] || 0) - (S.towersDown[team] || 0);
+  const killAdv = (S.kills[team] || 0) - (S.kills[opp] || 0);
+  const f = [1, (lvl - olvl) / 10, killAdv / 5, towersAdv / 3, (hp - ohp) / 5, alive - oalive];
+  let z = 0;
+  for (let i = 0; i < 6; i++) z += WINPROB_W[i] * f[i];
+  return 1 / (1 + Math.exp(-z));
+}
+
 function updateDDA(dt) {
   if (!DDA_ENABLED) return;
   const clamp = (v) => Math.max(DDA_MIN, Math.min(DDA_MAX, v));
-  const s0 = teamStrength(0), s1 = teamStrength(1);
-  // 落后方强度上升、领先方收力（橡皮筋）
-  let t0 = 1 + 0.006 * (s1 - s0);
-  let t1 = 1 + 0.006 * (s0 - s1);
+  let t0, t1;
+  const useModel = WINPROB_W && WINPROB_W.some((x) => Math.abs(x) > 1e-6);
+  if (useModel) {
+    // 用训练好的线性胜率打分器：预测胜率低=落后→强度上升（橡皮筋）
+    const p0 = winProb(0), p1 = winProb(1);
+    t0 = 1 + 1.8 * (0.5 - p0);
+    t1 = 1 + 1.8 * (0.5 - p1);
+  } else {
+    const s0 = teamStrength(0), s1 = teamStrength(1);
+    t0 = 1 + 0.006 * (s1 - s0);
+    t1 = 1 + 0.006 * (s0 - s1);
+  }
   // 玩家（team0）越强，敌方(team1)越强：遇强则强、遇弱则弱
   if (S.player) {
     const kda = (S.player.kills + 1) / (S.player.deaths + 1);

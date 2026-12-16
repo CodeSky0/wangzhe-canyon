@@ -99,7 +99,8 @@ export async function aiTune() {
 }
 
 // ---------------- 一局对弈 ----------------
-const DT = 1 / 30;
+// 步长 1/24（原 1/30）：约提速 25%，用于训练提速；已做回归确认对局形态与胜负分布无异常。
+const DT = 1 / 24;
 const MAX_GAME_TIME = 20 * 60;
 
 export async function playGame(opts = {}) {
@@ -114,7 +115,7 @@ export async function playGame(opts = {}) {
   }
 }
 
-async function _playGame({ seed = 1, blueVer = 1, redVer = 1, maxTime = MAX_GAME_TIME, trace = false } = {}) {
+async function _playGame({ seed = 1, blueVer = 1, redVer = 1, maxTime = MAX_GAME_TIME, trace = false, collect = false } = {}) {
   const E = await getEngine();
   const { S, HEROES, spawnCrystal, spawnTower, spawnHero, spawnCamp, spawnBoss } = E;
   const { assignLane } = E;
@@ -161,6 +162,7 @@ async function _playGame({ seed = 1, blueVer = 1, redVer = 1, maxTime = MAX_GAME
 
   const stats = { killsByVer: { 1: 0, 2: 0 }, towersByVer: { 1: 0, 2: 0 }, time: 0 };
   let winner = null; // 0 蓝胜 / 1 红胜 / null 超时
+  const samples = []; let lastSample = -1e9;
 
   let steps = Math.floor(maxTime / DT);
   let traceTimer = 0;
@@ -182,6 +184,11 @@ async function _playGame({ seed = 1, blueVer = 1, redVer = 1, maxTime = MAX_GAME
     updateCamps(dt);
     cleanupUnits();
     if (S.dangers) S.dangers = S.dangers.filter((d) => d.t > S.time);
+
+    if (collect && S.time - lastSample >= 2) {
+      lastSample = S.time;
+      samples.push({ f0: featVec(S, 0), f1: featVec(S, 1) });
+    }
 
     if (trace) {
       traceTimer -= dt;
@@ -222,7 +229,21 @@ async function _playGame({ seed = 1, blueVer = 1, redVer = 1, maxTime = MAX_GAME
     blueDeaths: deaths[0], redDeaths: deaths[1],
     blueTowers: S.towersDown[1], redTowers: S.towersDown[0],
     duration: stats.time,
+    samples: collect ? samples : undefined,
   };
+}
+
+// 团队状态特征（供线性胜率打分器）：[bias, 等级差, 击杀差, 塔差, 血量差, 存活人数差]
+function featVec(S, team) {
+  const opp = 1 - team;
+  let lvl = 0, hp = 0, alive = 0, olvl = 0, ohp = 0, oalive = 0;
+  for (const h of S.heroes) {
+    if (h.team === team) { lvl += h.level; if (h.alive) { alive++; hp += h.hp / h.maxHp; } }
+    else if (h.team === opp) { olvl += h.level; if (h.alive) { oalive++; ohp += h.hp / h.maxHp; } }
+  }
+  const towersAdv = (S.towersDown[opp] || 0) - (S.towersDown[team] || 0);
+  const killAdv = (S.kills[team] || 0) - (S.kills[opp] || 0);
+  return [1, (lvl - olvl) / 10, killAdv / 5, towersAdv / 3, (hp - ohp) / 5, alive - oalive];
 }
 
 function spawnWaveSim(S, E) {
