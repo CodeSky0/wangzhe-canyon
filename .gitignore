@@ -8,3 +8,4 @@ shots/
 tools/sim/.engine.mjs
 tools/sim/.engine.*.mjs
 tools/sim/tuned_*.json
+tools/sim/winprob_model.json

@@ -87,8 +87,8 @@ function updateDDA(dt) {
   if (useModel) {
     // 用训练好的线性胜率打分器：预测胜率低=落后→强度上升（橡皮筋）
     const p0 = winProb(0), p1 = winProb(1);
-    t0 = 1 + 1.8 * (0.5 - p0);
-    t1 = 1 + 1.8 * (0.5 - p1);
+    t0 = 1 + 1.2 * (0.5 - p0);
+    t1 = 1 + 1.2 * (0.5 - p1);
   } else {
     const s0 = teamStrength(0), s1 = teamStrength(1);
     t0 = 1 + 0.006 * (s1 - s0);

@@ -10,6 +10,7 @@
     "sim:tune": "node tools/sim/tune.mjs",
     "sim:match": "node tools/sim/match.mjs",
     "sim:train": "node tools/sim/train.mjs",
+    "sim:train-model": "node tools/sim/train-model.mjs",
     "sim:probe": "node tools/sim/probe.mjs",
     "smoke": "node tools/smoke.mjs"
   },
