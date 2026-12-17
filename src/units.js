@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { S, rnd } from './state.js';
-import { HEROES, MAP, TEAM_COLOR, lanePathFor, towersFor } from './data.js';
+import { HEROES, MAP, TEAM_COLOR, lanePathFor, towersFor, ITEM_BUILDS, buildKeyFor } from './data.js';
 import { makeHeroModel, makeMinionModel, makeTowerModel, makeCrystalModel, makeMonsterModel, updateModelVisual } from './models.js';
 import { attackAnimDuration } from './heroArt.js';
 import { inBush } from './world.js';
@@ -59,6 +59,8 @@ export function spawnHero(def, team, isPlayer, laneId) {
     isPlayer: !!isPlayer, atBase: true, recallT: 0,
     aiState: 'lane', aiTimer: 0, aiTarget: null, aiCastCd: 0, dest: null,
     respawnT: 0, deadT: 0, kills: 0, deaths: 0, assists: 0,
+    gold: 300, items: [], buildKey: buildKeyFor(def.role),
+    killStreak: 0, multiKill: 0, lastKillAt: -99, dmgLog: null,
     path: null, pathIndex: 0, inBush: false, hidden: false, _moveSpeed: 0,
     lastHitBy: null, lastHitT: 0, towerAggro: 0, castGlow: 0,
     facing: 0,
@@ -82,7 +84,7 @@ export function spawnMinion(team, laneId, type = 'melee', wave = 0) {
   const hpBase = type === 'melee' ? 430 : type === 'ranged' ? 330 : 980;
   const dmgBase = type === 'melee' ? 26 : type === 'ranged' ? 34 : 52;
   const u = {
-    id: uid++, team, kind: 'minion', type, lane: laneId, pos, model,
+    id: uid++, team, kind: 'minion', type, lane: laneId, wave, pos, model,
     radius: type === 'siege' ? 0.9 : 0.55, height: 1.7,
     alive: true, hp: hpBase + wave * 48, maxHp: hpBase + wave * 48,
     armor: type === 'siege' ? 26 : 8, ad: dmgBase + wave * 4.0,
@@ -204,6 +206,12 @@ export function moveSpeedOf(u) {
   return (u.speed || 5) * (1 + (haste ? haste.value : 0)) * (1 - slow);
 }
 
+// 攻速：基础攻速 × (1 + aspd buff)，修复攻速增益技能不生效的问题
+export function attackSpeedOf(u) {
+  const aspd = u.buffs && u.buffs.find((b) => b.kind === 'aspd');
+  return Math.max(0.2, (u.atkSpeed || 1) * (1 + (aspd ? aspd.value : 0)));
+}
+
 export function attackDamage(u) {
   const b = u.buffs.find((x) => x.kind === 'atk');
   return (u.ad || 0) * (1 + (b ? b.value : 0));
@@ -253,6 +261,12 @@ export function damage(target, amount, source, opts = {}) {
   if (source && source.kind === 'hero') {
     target.lastHitBy = source;
     target.lastHitT = 6;
+    // 记录伤害来源，供击杀助攻判定
+    if (target.kind === 'hero' && source.team !== target.team) {
+      if (!target.dmgLog) target.dmgLog = [];
+      target.dmgLog.push({ u: source, t: S.time });
+      if (target.dmgLog.length > 48) target.dmgLog.shift();
+    }
     if (target.kind === 'hero' && source.team !== target.team) {
       // 塔下仇恨
       for (const t of S.structures) {
@@ -287,7 +301,7 @@ export function levelUp(u) {
   u.armor = Math.round(def.stats.armor + L * 3.2);
   u.hp += u.maxHp - oldMax;
   u.mp = Math.min(u.maxMp, u.mp + 80);
-  u.maxHp = u.maxHp; u.hp = Math.round(u.hp);
+  u.hp = Math.round(u.hp);
   fxLevelUp(u.pos, u.isPlayer ? 0xffe6a8 : TEAM_COLOR[u.team]);
   if (u.isPlayer) SFX.levelUp();
 }
@@ -298,6 +312,25 @@ function spreadXp(pos, team, amount) {
     const d = Math.hypot(h.pos.x - pos.x, h.pos.z - pos.z);
     if (d < 15) awardXp(h, amount * (d < 8 ? 1 : 0.6), null);
   }
+}
+
+// 一血 / 多杀 / 连杀播报（王者式击杀体验）
+function announceKillStreak(killer, victim) {
+  if (!S.hud.announce) return;
+  if (!S.firstBlood) {
+    S.firstBlood = true;
+    S.hud.announce(`${killer.name} 拿下第一滴血！`, 2200);
+    return;
+  }
+  const now = S.time;
+  killer.killStreak = (killer.killStreak || 0) + 1;
+  killer.multiKill = (now - (killer.lastKillAt ?? -99) <= 10) ? (killer.multiKill || 0) + 1 : 1;
+  killer.lastKillAt = now;
+  const mk = ['', '', `${killer.name} 双杀！`, `${killer.name} 三杀！`, `${killer.name} 四杀！`, `${killer.name} 五杀！`][killer.multiKill];
+  if (mk) { S.hud.announce(mk, 2000); return; }
+  if (killer.killStreak === 3) S.hud.announce(`${killer.name} 杀神降临！`, 2000);
+  else if (killer.killStreak === 5) S.hud.announce(`${killer.name} 超神！`, 2200);
+  else if (killer.killStreak === 7) S.hud.announce(`${killer.name} 天下无双！`, 2200);
 }
 
 function killUnit(target, source) {
@@ -315,8 +348,33 @@ function killUnit(target, source) {
     if (source && source.kind === 'hero') {
       source.kills++;
       awardXp(source, 220, source);
+      source.gold += 200 + target.level * 12;
       S.hud.addFeed && S.hud.addFeed(source, target);
+      announceKillStreak(source, target);
+    } else if (source) {
+      const killerName = source.kind === 'tower' ? '防御塔'
+        : source.kind === 'crystal' ? '水晶'
+          : source.kind === 'boss' ? '暴君'
+            : source.kind === 'monster' ? '野怪' : '小兵';
+      S.hud.addFeed && S.hud.addFeed({ def: { name: killerName } }, target);
     }
+    // 助攻：10 秒内对该英雄造成过伤害的敌方英雄（不含击杀者）
+    if (target.dmgLog && target.dmgLog.length) {
+      const seen = new Set();
+      for (const e of target.dmgLog) {
+        if (S.time - e.t > 10) continue;
+        if (!e.u.alive || e.u === source || seen.has(e.u.id)) continue;
+        seen.add(e.u.id);
+        e.u.assists++;
+        e.u.gold += 60;
+      }
+    }
+    target.dmgLog = null;
+    if ((target.killStreak || 0) >= 3) {
+      S.hud.announce && S.hud.announce(`${(source && source.name) || '防御塔'} 终结了 ${target.name} 的连杀`, 2000);
+    }
+    target.killStreak = 0;
+    target.multiKill = 0;
     spreadXp(pos, 1 - target.team, 260);
     fxExplosion(pos, TEAM_COLOR[target.team], 4, 1.1);
     ringPulse(pos, { color: 0xffffff, radius: 5, duration: 0.8, opacity: 0.6 });
@@ -326,7 +384,10 @@ function killUnit(target, source) {
   } else if (target.kind === 'minion') {
     spreadXp(pos, 1 - target.team, 55);
     spawnParticles(pos, { count: 10, color: TEAM_COLOR[target.team], speed: 3, lifeTime: 0.5, size: 0.4, yOff: 0.8, gravity: -5 });
-    if (source && source.kind === 'hero' && source.isPlayer) awardXp(source, 8);
+    if (source && source.kind === 'hero') {
+      awardXp(source, 8);
+      source.gold += 40 + Math.min(40, (target.wave || 0) * 2);
+    }
   } else if (target.kind === 'tower') {
     S.towersDown[target.team]++;
     S.hud.announce && S.hud.announce(`${target.team === 0 ? '蓝方' : '红方'} ${MAP.lanes.find((l) => l.id === target.lane)?.name || ''}防御塔被摧毁`, 2000);
@@ -335,6 +396,8 @@ function killUnit(target, source) {
     SFX.towerDown();
     S.shake = Math.max(S.shake, 0.5);
     spreadXp(pos, 1 - target.team, 320);
+    if (source && source.kind === 'hero') source.gold += 150;
+    for (const h of S.heroes) if (h.team !== target.team) h.gold += 75;
     updateCrystalShields();
     if (source && source.kind === 'hero' && source.isPlayer) addText(pos, '防御塔已摧毁', '#ffd27a', { yOff: 7, size: 1.2, life: 1.6 });
   } else if (target.kind === 'crystal') {
@@ -348,8 +411,9 @@ function killUnit(target, source) {
       target.camp.aliveCount = (target.camp.aliveCount || target.camp.count) - 1;
       if (target.camp.aliveCount <= 0) target.camp.respawnT = 75;
     }
-    spreadXp(pos, source && source.team === 0 ? 0 : 1, target.isBoss ? 420 : 150);
+    if (source && source.kind === 'hero') spreadXp(pos, source.team, target.isBoss ? 420 : 150);
     if (source && source.kind === 'hero') {
+      source.gold += target.isBoss ? 200 : 80;
       const buffMap = { atk: { kind: 'atk', value: 0.18, t: 70 }, shield: { kind: 'shield', value: 420, t: 70 }, haste: { kind: 'haste', value: 0.22, t: 70 } };
       const b = buffMap[target.buff];
       if (b) {
@@ -357,7 +421,7 @@ function killUnit(target, source) {
         addText(source.pos, target.isBoss ? '暴君之力' : '野区祝福', '#ffd27a', { yOff: 3, size: 1.1, life: 1.4 });
       }
       if (target.isBoss) {
-        for (const h of S.heroes) if (h.team === source.team) addBuff(h, { kind: 'atk', value: 0.2, t: 90 });
+        for (const h of S.heroes) if (h.team === source.team) { addBuff(h, { kind: 'atk', value: 0.2, t: 90 }); h.gold += 50; }
         S.hud.announce && S.hud.announce(`${source.team === 0 ? '蓝方' : '红方'}击杀暴君，全队获得强化`, 2600);
         S.boss = null;
       }
@@ -391,8 +455,11 @@ export function updateCrystalShields() {
 }
 
 // ---------------- 索敌 ----------------
+// 草丛蹲伏或隐身中的单位对 viewer 不可见（贴脸 3.6 内可见）
 export function isHiddenFrom(u, viewer) {
-  if (!u.inBush || !u.alive) return false;
+  if (!u.alive) return false;
+  const stealthed = (u.stealthT || 0) > 0;
+  if (!u.inBush && !stealthed) return false;
   if (viewer && Math.hypot(viewer.pos.x - u.pos.x, viewer.pos.z - u.pos.z) < 3.6) return false;
   return true;
 }
@@ -474,7 +541,7 @@ export function attackTarget(u, target, opts = {}) {
   if (u.atkTimer > 0 || isStunned(u)) return false;
   const d = unitDistance(u, target);
   if (d > (u.range || 2) + target.radius + 0.4) return false;
-  u.atkTimer = 1 / Math.max(0.3, u.atkSpeed || 1);
+  u.atkTimer = 1 / attackSpeedOf(u);
   if (u.anim) {
     const dur = u.kind === 'hero' ? attackAnimDuration(u) : 0.42;
     u.anim.atk = dur;
@@ -565,6 +632,28 @@ function updateHeroTimers(u, dt) {
     u.buffs[i].t -= dt;
     if (u.buffs[i].t <= 0) u.buffs.splice(i, 1);
   }
+
+  // 经济：被动金币 + 自动出装（王者式六神装成长）
+  u.gold += 2.4 * dt;
+  autoBuyItems(u);
+}
+
+function autoBuyItems(u) {
+  const build = ITEM_BUILDS[u.buildKey] || ITEM_BUILDS['物理'];
+  while (u.items.length < build.length) {
+    const it = build[u.items.length];
+    if ((u.gold || 0) < it.cost) break;
+    u.gold -= it.cost;
+    u.items.push(it.name);
+    if (it.ad) u.ad += it.ad;
+    if (it.armor) u.armor += it.armor;
+    if (it.speed) u.speed += it.speed;
+    if (it.hp) { u.maxHp += it.hp; u.hp += it.hp; }
+    if (u.isPlayer) {
+      addText(u.pos, it.name, '#ffd27a', { yOff: 3.2, size: 0.9, life: 1.4 });
+      SFX.purchase && SFX.purchase();
+    }
+  }
 }
 
 function updateNeutralsTimers(u, dt) {
@@ -598,11 +687,16 @@ function separate() {
   const list = S.units;
   for (let i = 0; i < list.length; i++) {
     const a = list[i];
-    if (!a.alive || a.kind === 'tower' || a.kind === 'crystal') continue;
+    if (!a.alive) continue;
+    const aStatic = a.kind === 'tower' || a.kind === 'crystal';
     for (let j = i + 1; j < list.length; j++) {
       const b = list[j];
-      if (!b.alive || b.kind === 'tower' || b.kind === 'crystal') continue;
+      if (!b.alive) continue;
+      const bStatic = b.kind === 'tower' || b.kind === 'crystal';
+      if (aStatic && bStatic) continue;
       if (a.kind === 'monster' && b.kind === 'monster') continue;
+      if (a.kind === 'boss' && b.kind === 'monster') continue;
+      if (a.kind === 'monster' && b.kind === 'boss') continue;
       const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
       const minD = (a.radius || 0.6) + (b.radius || 0.6);
       const d2 = dx * dx + dz * dz;
@@ -610,8 +704,9 @@ function separate() {
       const d = Math.sqrt(d2);
       const push = (minD - d) * 0.5;
       const nx = dx / d, nz = dz / d;
-      if (!isStunned(a)) { a.pos.x -= nx * push; a.pos.z -= nz * push; }
-      if (!isStunned(b)) { b.pos.x += nx * push; b.pos.z += nz * push; }
+      // 静态建筑不移动，动态单位被推开（防止穿塔）
+      if (!isStunned(a) && !aStatic) { a.pos.x -= nx * push; a.pos.z -= nz * push; }
+      if (!isStunned(b) && !bStatic) { b.pos.x += nx * push; b.pos.z += nz * push; }
     }
   }
 }
@@ -652,16 +747,21 @@ function updateTower(u, dt) {
   if (!u.alive) return;
   updateNeutralsTimers(u, dt);
   if (!u.aiTarget || !u.aiTarget.alive || unitDistance(u, u.aiTarget) > u.range + 2.5) {
-    let best = null, bestD = u.range;
+    // 王者机制：防御塔优先攻击小兵，无兵时才攻击英雄
+    // （英雄攻击己方英雄时的仇恨转移见 damage()）
+    let bestMinion = null, bestMinionD = u.range;
+    let bestOther = null, bestOtherD = u.range;
     for (const o of S.units) {
       if (!o.alive || o.team === u.team || o.team === 2) continue;
       if (isHiddenFrom(o, u)) continue;
       const d = unitDistance(u, o);
-      if (d < bestD) {
-        bestD = d; best = o;
+      if (o.kind === 'minion') {
+        if (d < bestMinionD) { bestMinionD = d; bestMinion = o; }
+      } else if (d < bestOtherD) {
+        bestOtherD = d; bestOther = o;
       }
     }
-    u.aiTarget = best;
+    u.aiTarget = bestMinion || bestOther;
   }
   if (u.aiTarget) attackTarget(u, u.aiTarget);
 }
@@ -702,7 +802,8 @@ function updateHeroMotion(u, dt) {
     return;
   }
   if (isStunned(u)) { u._moveSpeed = 0; return; }
-  const target = u.aiTarget;
+  // 目标进入草丛/隐身 → 丢失锁定，改走目的地（王者机制）
+  const target = u.aiTarget && u.aiTarget.alive && !isHiddenFrom(u.aiTarget, u) ? u.aiTarget : null;
   if (target && target.alive) {
     const d = unitDistance(u, target);
     if (d <= u.range + target.radius + 0.2) {
@@ -788,9 +889,9 @@ export function updateUnits(dt) {
         const e = 1 - Math.pow(1 - u.anim.spawnT, 3);
         u.model.group.scale.setScalar((u.model.baseScale || 1) * (0.2 + 0.8 * e));
       }
-      // 隐身表现
-      const stealth = u.stealthT > 0;
-      if (!u.isPlayer) u.model.body.visible = !stealth;
+      // 隐身表现：敌方隐身单位由 group.visible（u.hidden，含隐身判定）整体隐藏；
+      // 己方隐身英雄保持可见，便于玩家掌握队友/自己的位置
+      if (!u.isPlayer) u.model.body.visible = true;
       u.inBush = inBush(u.pos.x, u.pos.z);
       u.hidden = isHiddenFrom(u, S.player);
       const myTeam = S.player ? S.player.team : 0;

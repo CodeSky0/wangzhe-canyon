@@ -40,6 +40,7 @@ export {
   spawnHero, spawnMinion, spawnTower, spawnCrystal, spawnCamp, spawnBoss,
   updateUnits, updateCamps, cleanupUnits, attackTarget, isStunned,
   unitDistance, moveSpeedOf, levelUp, addBuff, updateCrystalShields,
+  damage, isHiddenFrom, attackSpeedOf,
 } from './src/units.js';
 export { castSkill, skillReady, updateSkills, isCasting, clearSkillFX } from './src/skills.js';
 export { updateAI, assignLane } from './src/ai.js';

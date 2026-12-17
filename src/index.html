@@ -87,7 +87,7 @@
   </main>
 
   <footer class="sel-foot">
-    <span class="pc-only">WASD 移动</span><span class="pc-only">鼠标瞄准</span><span class="pc-only">QWER 技能</span><span class="pc-only">空格 普攻</span><span class="pc-only">B 回城</span><span class="pc-only">ESC 暂停</span>
+    <span class="pc-only">WASD 移动</span><span class="pc-only">鼠标瞄准</span><span class="pc-only">QERF 技能</span><span class="pc-only">空格 普攻</span><span class="pc-only">B 回城</span><span class="pc-only">ESC 暂停</span>
     <span class="touch-only">左侧摇杆移动</span><span class="touch-only">拖动技能瞄准</span><span class="touch-only">点击普攻</span><span class="touch-only">点「回」回城</span>
   </footer>
 </div>
@@ -135,14 +135,15 @@
       <div class="bar hp"><i id="pp-hp"></i><span id="pp-hp-text">2350 / 2350</span></div>
       <div class="bar mp"><i id="pp-mp"></i><span id="pp-mp-text">420 / 420</span></div>
       <div class="pp-xp"><i id="pp-xp"></i></div>
+      <div class="pp-gold-row"><span class="pp-gold">◈ <b id="pp-gold">300</b></span><span class="pp-items" id="pp-items">0/6</span></div>
     </div>
   </div>
 
   <div id="skills">
     <div class="skill-btn" data-i="0"><div class="sk-icon"></div><div class="sk-cd"></div><div class="sk-txt"></div><div class="sk-key">Q</div></div>
-    <div class="skill-btn" data-i="1"><div class="sk-icon"></div><div class="sk-cd"></div><div class="sk-txt"></div><div class="sk-key">W</div></div>
-    <div class="skill-btn" data-i="2"><div class="sk-icon"></div><div class="sk-cd"></div><div class="sk-txt"></div><div class="sk-key">E</div></div>
-    <div class="skill-btn ult" data-i="3"><div class="sk-icon"></div><div class="sk-cd"></div><div class="sk-txt"></div><div class="sk-key">R</div></div>
+    <div class="skill-btn" data-i="1"><div class="sk-icon"></div><div class="sk-cd"></div><div class="sk-txt"></div><div class="sk-key">E</div></div>
+    <div class="skill-btn" data-i="2"><div class="sk-icon"></div><div class="sk-cd"></div><div class="sk-txt"></div><div class="sk-key">R</div></div>
+    <div class="skill-btn ult" data-i="3"><div class="sk-icon"></div><div class="sk-cd"></div><div class="sk-txt"></div><div class="sk-key">F</div></div>
   </div>
 
   <div id="quick-actions">
@@ -150,7 +151,12 @@
     <div class="qa" id="qa-attack"><b>空格</b><span>普攻</span></div>
   </div>
 
-  <div id="controls-hint">WASD 移动 · 鼠标瞄准 · QWER 技能 · 空格 普攻 · B 回城 · ESC 暂停</div>
+  <div id="controls-hint">WASD 移动 · 鼠标瞄准 · QERF 技能 · 空格 普攻 · B 回城 · ESC 暂停</div>
+
+  <div id="recall-bar" class="hidden">
+    <span>回城中…</span>
+    <div class="rb-track"><i id="recall-fill"></i></div>
+  </div>
 
   <div id="death-overlay" class="hidden">
     <div class="death-title">阵 亡</div>

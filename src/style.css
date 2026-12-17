@@ -728,3 +728,55 @@ img { display: block; -webkit-user-drag: none; }
 }
 
 
+
+/* ---------------- 金币 / 装备 / 回城读条（本次新增） ---------------- */
+.pp-gold-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 3px;
+  font-size: 11px;
+  letter-spacing: 0.5px;
+}
+.pp-gold {
+  color: #ffd76a;
+  font-weight: 700;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+.pp-gold b { font-weight: 800; }
+.pp-items {
+  color: #9fb4c0;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+#recall-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 26vh;
+  transform: translateX(-50%);
+  text-align: center;
+  z-index: 40;
+  pointer-events: none;
+}
+#recall-bar span {
+  color: #bfe8ff;
+  font-size: 13px;
+  letter-spacing: 2px;
+  text-shadow: 0 1px 6px #000;
+}
+#recall-bar .rb-track {
+  width: 220px;
+  height: 6px;
+  margin: 6px auto 0;
+  background: rgba(10, 30, 40, 0.72);
+  border: 1px solid rgba(140, 220, 255, 0.45);
+  border-radius: 3px;
+  overflow: hidden;
+}
+#recall-bar .rb-track i {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #4fc3ff, #bfe8ff);
+  box-shadow: 0 0 8px rgba(120, 210, 255, 0.8);
+}

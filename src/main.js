@@ -12,7 +12,7 @@ import { initFX, updateFX, ringPulse, spawnParticles, addSlash } from './fx.js';
 import {
   spawnHero, spawnMinion, spawnTower, spawnCrystal, spawnCamp, spawnBoss,
   updateUnits, updateCamps, cleanupUnits, nearestEnemy, attackTarget, isStunned,
-  unitDistance, moveSpeedOf, faceTo,
+  unitDistance, moveSpeedOf, faceTo, isHiddenFrom,
 } from './units.js';
 import { castSkill, updateSkills, skillReady } from './skills.js';
 import { updateAI, assignLane } from './ai.js';
@@ -313,7 +313,7 @@ function enterImmersive() {
 function bindInput() {
   window.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
-    if (['w', 'a', 's', 'd', 'q', 'e', 'r', 'b', ' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
+    if (['w', 'a', 's', 'd', 'q', 'e', 'r', 'f', 'b', ' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
     keys.add(k);
     if (!started) return;
     if (k === 'escape') {
@@ -326,10 +326,11 @@ function bindInput() {
     if (S.paused || S.over) return;
     const p = S.player;
     if (!p || !p.alive) return;
+    // 技能键 QERF：W 保留给移动（修复 W 键既移动又施法的冲突）
     if (k === 'q') doCast(p, 0);
-    if (k === 'w') doCast(p, 1);
-    if (k === 'e') doCast(p, 2);
-    if (k === 'r') doCast(p, 3);
+    if (k === 'e') doCast(p, 1);
+    if (k === 'r') doCast(p, 2);
+    if (k === 'f') doCast(p, 3);
     if (k === ' ') manualAttack();
     if (k === 'b') startRecall(p);
   });
@@ -818,7 +819,21 @@ function updatePlayer(dt) {
         announce('已回到泉水', 900);
       }
     }
+    // 回城读条（王者式进度提示）
+    const rb = document.getElementById('recall-bar');
+    if (rb) {
+      if (recallT > 0) {
+        rb.classList.remove('hidden');
+        const fill = document.getElementById('recall-fill');
+        if (fill) fill.style.width = `${Math.min(100, (1 - recallT / 3.2) * 100)}%`;
+      } else {
+        rb.classList.add('hidden');
+      }
+    }
     if (recallT > 0) { p._moveSpeed = 0; return; }
+  } else {
+    const rb = document.getElementById('recall-bar');
+    if (rb && !rb.classList.contains('hidden')) rb.classList.add('hidden');
   }
 
   if (isStunned(p)) { p._moveSpeed = 0; return; }
@@ -835,8 +850,9 @@ function updatePlayer(dt) {
     const sp = moveSpeedOf(p);
     p.pos.x += (dx / len) * sp * mag * dt;
     p.pos.z += (dz / len) * sp * mag * dt;
-    p.pos.x = Math.max(-49, Math.min(49, p.pos.x));
-    p.pos.z = Math.max(-49, Math.min(49, p.pos.z));
+    // 与单位统一边界（BOUND 49.5 - 半径 1.0）
+    p.pos.x = Math.max(-48.5, Math.min(48.5, p.pos.x));
+    p.pos.z = Math.max(-48.5, Math.min(48.5, p.pos.z));
     p._moveSpeed = sp * mag;
     recallT = 0;
   } else {
@@ -850,8 +866,9 @@ function updatePlayer(dt) {
   if (p.anim.atk <= 0.02 && p.anim.cast <= 0.02) p.facing = aimYaw;
   p.model.group.rotation.y = p.facing;
 
-  // 自动普攻
-  const tgt = p.manualTarget && p.manualTarget.alive ? p.manualTarget : nearestEnemy(p, p.range + 1.4);
+  // 自动普攻（手动锁定的目标进草丛/隐身后自动失效）
+  const manualOk = p.manualTarget && p.manualTarget.alive && !isHiddenFrom(p.manualTarget, p);
+  const tgt = manualOk ? p.manualTarget : nearestEnemy(p, p.range + 1.4);
   if (tgt) {
     const d = unitDistance(p, tgt);
     if (d <= p.range + tgt.radius + 0.2) attackTarget(p, tgt);

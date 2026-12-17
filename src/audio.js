@@ -108,6 +108,11 @@ export const SFX = {
     if (!ctx) return;
     [523, 659, 784].forEach((f, i) => tone(f, 0.22, 'triangle', 0.07, 1, i * 0.06));
   },
+  purchase() {
+    if (!ctx) return;
+    tone(880, 0.1, 'triangle', 0.06, 1.3);
+    tone(1320, 0.12, 'triangle', 0.05, 1.2, 0.05);
+  },
   towerDown() {
     if (!ctx) return;
     tone(90, 0.6, 'sine', 0.16, 0.55);

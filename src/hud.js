@@ -1,6 +1,7 @@
 import { S } from './state.js';
 import { HEROES, MAP, TEAM_COLOR } from './data.js';
 import { SFX, setMuted, isMuted, initAudio } from './audio.js';
+import { isHiddenFrom } from './units.js';
 
 const $ = (id) => document.getElementById(id);
 const iconPos = (i) => `${(i % 4) * 33.333}% ${Math.floor(i / 4) * 33.333}%`;
@@ -266,6 +267,12 @@ export function updateHud(dt) {
   const need = [180, 420, 700, 1020, 1380, 1780, 2220, 2700, 3220, 3780, 4380, 5020, 5700, 6420][Math.min(13, p.level - 1)] || 1;
   $('pp-xp').style.width = `${Math.min(100, (p.xp / need) * 100)}%`;
 
+  // 经济：金币与已购装备
+  const goldEl = $('pp-gold');
+  if (goldEl) goldEl.textContent = Math.floor(p.gold || 0);
+  const itemsEl = $('pp-items');
+  if (itemsEl) itemsEl.textContent = `${(p.items || []).length}/6`;
+
   // 技能
   skillBtns.forEach((btn) => {
     const i = +btn.dataset.i;
@@ -297,9 +304,20 @@ export function updateHud(dt) {
   updateUnitBars();
   mmAcc += dt;
   if (mmAcc > 0.08) { mmAcc = 0; drawMinimap(); }
+}
 
-  // 受伤红闪
-  if (p.lastHitT > 0) p.lastHitT = Math.max(0, p.lastHitT - dt);
+function ensureBar(u) {
+  let b = bars.get(u.id);
+  if (!b) {
+    const el = document.createElement('div');
+    el.className = `ubar ${u.kind === 'hero' ? 'hero' : ''}`;
+    const nm = u.kind === 'hero' ? `<span class="nm">${u.def.name}</span>` : '';
+    el.innerHTML = `${nm}<div class="fill ${u.team === 0 ? 'blue' : u.team === 1 ? 'red' : 'neutral'}"></div>`;
+    $('unit-bars').appendChild(el);
+    b = { el, fill: el.querySelector('.fill') };
+    bars.set(u.id, b);
+  }
+  return b;
 }
 
 function updateUnitBars() {
@@ -308,11 +326,16 @@ function updateUnitBars() {
   const w = window.innerWidth, h = window.innerHeight;
   const cam = S.camera;
   for (const u of S.units) {
-    const b = bars.get(u.id);
-    if (!b) continue;
+    if (u.kind !== 'hero' && u.kind !== 'tower' && u.kind !== 'crystal' && u.kind !== 'boss') continue;
+    const b = ensureBar(u);
     if (!u.alive) { b.el.style.display = 'none'; continue; }
-    const d = u.kind === 'hero' ? Math.hypot(u.pos.x - p.pos.x, u.pos.z - p.pos.z) : 60;
-    if (d > 58) { b.el.style.display = 'none'; continue; }
+    // 敌方隐身/草丛单位不显示血条（无视野）
+    if (u.kind === 'hero' && u.team !== p.team && isHiddenFrom(u, p)) { b.el.style.display = 'none'; continue; }
+    // 只有英雄血条按视距衰减；塔/水晶/暴君常显
+    if (u.kind === 'hero') {
+      const d = Math.hypot(u.pos.x - p.pos.x, u.pos.z - p.pos.z);
+      if (d > 58) { b.el.style.display = 'none'; continue; }
+    }
     const y = u.kind === 'tower' ? 9.6 : u.kind === 'crystal' ? 7.2 : u.kind === 'boss' ? 5.6 : 2.9;
     const v = { x: u.pos.x, y, z: u.pos.z };
     const sp = new THREE_VEC().copy(v).project(cam);
@@ -431,9 +454,11 @@ function drawMinimap() {
     ctx.stroke();
   }
 
-  // 英雄
+  // 英雄（敌方隐身/草丛蹲伏单位在小地图上不可见——视野机制）
+  const myTeam = S.player ? S.player.team : 0;
   for (const h of S.heroes) {
     if (!h.alive) continue;
+    if (h.team !== myTeam && isHiddenFrom(h, S.player)) continue;
     const isP = h.isPlayer;
     ctx.beginPath();
     ctx.fillStyle = h.team === 0 ? '#6fd0ff' : '#ff8a78';
@@ -490,9 +515,10 @@ export function showResult(kind) {
   const p = playerRef;
   const t = Math.floor(S.time);
   $('result-stats').innerHTML = p ? `
-    <div><b>${p.kills}</b>击杀</div>
-    <div><b>${p.deaths}</b>阵亡</div>
+    <div><b>${p.kills}/${p.deaths}/${p.assists || 0}</b> KDA</div>
     <div><b>${p.level}</b>等级</div>
+    <div><b>${Math.floor(p.gold || 0)}</b>金币</div>
+    <div><b>${(p.items || []).length}/6</b>装备</div>
     <div><b>${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}</b>时长</div>` : '';
   $('result-overlay').classList.remove('hidden');
 }

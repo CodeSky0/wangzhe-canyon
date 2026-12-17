@@ -206,6 +206,31 @@ export const MAP = {
   laneWidth: 7.2,
 };
 
+// ---------------- 王者风格自动出装 ----------------
+// 金币达标后自动购买（成长感 + 保留原版六神装概念），坦克/辅助走防御系
+export const ITEM_BUILDS = {
+  物理: [
+    { name: '疾步之靴', cost: 300, speed: 0.5 },
+    { name: '暗影战斧', cost: 950, ad: 30, hp: 200 },
+    { name: '泣血之刃', cost: 1100, ad: 40 },
+    { name: '破军', cost: 1600, ad: 70 },
+    { name: '名刀·司命', cost: 1500, ad: 40, hp: 250 },
+    { name: '贤者的庇护', cost: 1800, hp: 400, armor: 30 },
+  ],
+  坦克: [
+    { name: '影忍之足', cost: 300, armor: 15, speed: 0.5 },
+    { name: '红莲斗篷', cost: 1000, hp: 400, armor: 20 },
+    { name: '不祥征兆', cost: 1300, hp: 500, armor: 40 },
+    { name: '魔女斗篷', cost: 1400, hp: 600, armor: 30 },
+    { name: '霸者重装', cost: 1700, hp: 900 },
+    { name: '贤者的庇护', cost: 1800, hp: 400, armor: 30 },
+  ],
+};
+
+export function buildKeyFor(role) {
+  return (role === '坦克' || role === '辅助') ? '坦克' : '物理';
+}
+
 export function lanePathFor(team, laneId) {
   const lane = MAP.lanes.find((l) => l.id === laneId);
   const pts = lane.points.map((p) => ({ x: p.x, z: p.z }));

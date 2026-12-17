@@ -88,9 +88,10 @@ function pickTarget(u) {
     if (d < 18 && d < bestD) { bestD = d; best = m; }
   }
   if (best) return best;
-  // 防御塔 / 水晶
+  // 防御塔 / 水晶（有护盾的水晶打不动，跳过避免原地空转）
   for (const s of S.structures) {
     if (!s.alive || s.team === u.team) continue;
+    if (s.kind === 'crystal' && s.shielded) continue;
     if (s.kind === 'tower' && s.lane !== u.lane && u.role !== '刺客') continue;
     const d = unitDistance(u, s);
     if (d < 19 && myHp > 0.4) return s;
@@ -348,6 +349,8 @@ function updateHeroAIv1(u, dt) {
 export function updateAI(dt) {
   for (const u of S.heroes) {
     if (u.isPlayer || !u.alive) continue;
+    // 目标进入草丛/隐身 → 立即丢失锁定（王者机制）
+    if (u.aiTarget && u.aiTarget.alive && isHiddenFrom(u.aiTarget, u)) u.aiTarget = null;
     const ver = u.aiVer || 1;
     if (ver >= 3) updateHeroAIv3(u, dt);
     else if (ver >= 2) updateHeroAIv2(u, dt);
