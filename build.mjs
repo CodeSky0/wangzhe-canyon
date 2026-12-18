@@ -20,5 +20,8 @@ html = html.replace('<link rel="stylesheet" href="style.css" />', () => `<style>
 html = html.replace('<script src="game.js"></script>', () => `<script>\n${js}\n</script>`);
 
 fs.writeFileSync('index.html', html);
+// Vercel 静态部署要求输出目录，额外产出一份到 public/
+fs.mkdirSync('public', { recursive: true });
+fs.writeFileSync('public/index.html', html);
 const kb = (Buffer.byteLength(html) / 1024).toFixed(0);
-console.log(`built index.html (${kb} KB)`);
+console.log(`built index.html + public/index.html (${kb} KB)`);
