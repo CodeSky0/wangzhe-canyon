@@ -20,8 +20,11 @@ html = html.replace('<link rel="stylesheet" href="style.css" />', () => `<style>
 html = html.replace('<script src="game.js"></script>', () => `<script>\n${js}\n</script>`);
 
 fs.writeFileSync('index.html', html);
-// Vercel 静态部署要求输出目录，额外产出一份到 public/
+// Vercel 静态部署要求输出目录，额外产出一份到 public/，并复制运行时引用的图片资源
 fs.mkdirSync('public', { recursive: true });
 fs.writeFileSync('public/index.html', html);
+for (const dir of ['heroes', 'ui']) {
+  fs.cpSync(`assets/${dir}`, `public/assets/${dir}`, { recursive: true });
+}
 const kb = (Buffer.byteLength(html) / 1024).toFixed(0);
-console.log(`built index.html + public/index.html (${kb} KB)`);
+console.log(`built index.html + public/index.html (${kb} KB) with assets/heroes, assets/ui`);
