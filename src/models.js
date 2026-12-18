@@ -1013,18 +1013,6 @@ export function makeTowerModel(team, tier = 0) {
   }
   const eave1 = cyl(2.55, 1.6, 0.55, roof, 8, 0, 5.35, 0);
   root.add(eave1);
-  // 斗拱：八组托木把檐口与塔身连起来
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    const bracket = new THREE.Group();
-    bracket.position.y = 5.02;
-    bracket.rotation.y = -a;
-    const beam = box(1.15, 0.13, 0.15, dark, 1.72, 0, 0);
-    beam.rotation.z = 0.24;
-    bracket.add(beam);
-    bracket.add(box(0.2, 0.44, 0.2, gold, 2.26, 0.1, 0));
-    root.add(bracket);
-  }
   // 檐口金边
   const eaveRim = new THREE.Mesh(new THREE.TorusGeometry(2.5, 0.035, 4, 40), gold);
   eaveRim.rotation.x = Math.PI / 2;
