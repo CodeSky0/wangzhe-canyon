@@ -991,6 +991,11 @@ export function makeTowerModel(team, tier = 0) {
   const stone = new THREE.MeshStandardMaterial({ color: 0xa6b2a8, roughness: 0.88, map: heroTex(TEX.stonecarve, 2.2, 1.4) });
   const dark = new THREE.MeshStandardMaterial({ color: 0x4a5650, roughness: 0.9, map: heroTex(TEX.stonecarve, 1.6, 1) });
   const gold = new THREE.MeshStandardMaterial({ color: 0xffe1a0, roughness: 0.32, metalness: 0.7, map: heroTex(TEX.gold, 2, 1) });
+  const roof = new THREE.MeshStandardMaterial({ color: 0x707c82, roughness: 0.74, metalness: 0.08, map: heroTex(TEX.roof, 3, 1) });
+  const runeTex = heroTex(TEX.runes, 3, 1);
+  const runeMat = new THREE.MeshStandardMaterial({
+    color: 0x141c26, roughness: 0.7, map: runeTex, emissive: tc, emissiveMap: runeTex, emissiveIntensity: 2.0,
+  });
   const glow = new THREE.MeshStandardMaterial({ color: tc, emissive: tc, emissiveIntensity: 1.5, roughness: 0.3 });
 
   const base = cyl(2.0, 2.5, 1.2, stone, 8, 0, 0.6, 0);
@@ -1006,10 +1011,31 @@ export function makeTowerModel(team, tier = 0) {
     rib.rotation.y = -a;
     root.add(rib);
   }
-  const eave1 = cyl(2.55, 1.6, 0.55, dark, 8, 0, 5.35, 0);
+  const eave1 = cyl(2.55, 1.6, 0.55, roof, 8, 0, 5.35, 0);
   root.add(eave1);
+  // 斗拱：八组托木把檐口与塔身连起来
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const bracket = new THREE.Group();
+    bracket.position.y = 5.02;
+    bracket.rotation.y = -a;
+    const beam = box(1.15, 0.13, 0.15, dark, 1.72, 0, 0);
+    beam.rotation.z = 0.24;
+    bracket.add(beam);
+    bracket.add(box(0.2, 0.44, 0.2, gold, 2.26, 0.1, 0));
+    root.add(bracket);
+  }
+  // 檐口金边
+  const eaveRim = new THREE.Mesh(new THREE.TorusGeometry(2.5, 0.035, 4, 40), gold);
+  eaveRim.rotation.x = Math.PI / 2;
+  eaveRim.position.y = 5.6;
+  root.add(eaveRim);
   const eave2 = cyl(1.95, 1.1, 0.5, gold, 8, 0, 6.4, 0);
   root.add(eave2);
+  // 塔身符文环
+  const runeBand = new THREE.Mesh(new THREE.CylinderGeometry(1.52, 1.55, 0.4, 32, 1, true), runeMat);
+  runeBand.position.y = 2.05;
+  root.add(runeBand);
   const core = sph(0.64, glow, 0, 8.2, 0, 16);
   root.add(core);
   const halo = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.04, 4, 28), glowMat(tc, 0.85));
@@ -1039,6 +1065,10 @@ export function makeCrystalModel(team) {
   const tc = TEAM_COLOR[team];
   const stone = new THREE.MeshStandardMaterial({ color: 0x8d9a92, roughness: 0.85, map: heroTex(TEX.stonecarve, 2, 1) });
   const gold = new THREE.MeshStandardMaterial({ color: 0xffe1a0, roughness: 0.3, metalness: 0.75, map: heroTex(TEX.gold, 1.8, 1) });
+  const runeTex = heroTex(TEX.runes, 4, 1);
+  const runeMat = new THREE.MeshStandardMaterial({
+    color: 0x101820, roughness: 0.6, map: runeTex, emissive: tc, emissiveMap: runeTex, emissiveIntensity: 2.4,
+  });
   const gemColor = new THREE.Color(tc).multiplyScalar(0.5);
   const crystalMat = new THREE.MeshStandardMaterial({
     color: gemColor, emissive: tc, emissiveIntensity: 0.7, roughness: 0.18, metalness: 0.2,
@@ -1047,6 +1077,10 @@ export function makeCrystalModel(team) {
 
   root.add(cyl(3.6, 4.2, 0.8, stone, 10, 0, 0.4, 0));
   root.add(cyl(2.8, 3.6, 0.5, gold, 10, 0, 1.0, 0));
+  // 悬浮符文环
+  const runeBand = new THREE.Mesh(new THREE.CylinderGeometry(2.72, 2.88, 0.42, 48, 1, true), runeMat);
+  runeBand.position.y = 1.55;
+  root.add(runeBand);
   const core = new THREE.Mesh(new THREE.OctahedronGeometry(1.5, 0), crystalMat);
   core.position.y = 3.4;
   core.scale.set(1, 1.7, 1);

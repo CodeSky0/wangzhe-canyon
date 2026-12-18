@@ -11,5 +11,9 @@ import jade from '../assets/tex/jade_512.jpg';
 import stonecarve from '../assets/tex/stonecarve_512.jpg';
 import steel from '../assets/tex/steel_512.jpg';
 import wood from '../assets/tex/wood_512.jpg';
+import roof from '../assets/tex/roof_512.jpg';
+import runes from '../assets/tex/runes_512.jpg';
 
-export const TEX = { grass, stone, water, cliff, cloth, armor, skin, gold, jade, stonecarve, steel, wood };
+export const TEX = {
+  grass, stone, water, cliff, cloth, armor, skin, gold, jade, stonecarve, steel, wood, roof, runes,
+};
