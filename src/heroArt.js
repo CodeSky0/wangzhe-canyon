@@ -63,7 +63,7 @@ export const HERO_ART = {
   wuhen: {
     model: {
       weaponHand: 1, build: 'assassin', robe: 'short', robeLen: 0.52, robeR: 0.44,
-      torsoW: 0.88, pad: 0.8, headgear: 'hood', mask: true, scarf: true, twinBlade: true, weaponPose: [2.45, 0, 0.25],
+      torsoW: 0.88, pad: 0.8, headgear: 'hood', mask: true, scarf: true, twinBlade: true, weaponPose: [2.15, 0, 0.35],
     },
     stance: { armL: [0.05, 0, -0.3], armR: [-0.05, 0, 0.28], foreL: [-0.55, 0, 0], foreR: [-0.6, 0, 0] },
     gait: { stride: 1.02, bounce: 0.05, lean: 0.24, armSwing: 0.36, phase: 12.4 },

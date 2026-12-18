@@ -3,5 +3,8 @@ import grass from '../assets/tex/grass_512.jpg';
 import stone from '../assets/tex/stone_512.jpg';
 import water from '../assets/tex/water_512.jpg';
 import cliff from '../assets/tex/cliff_512.jpg';
+import cloth from '../assets/tex/cloth_512.jpg';
+import armor from '../assets/tex/armor_512.jpg';
+import skin from '../assets/tex/skin_512.jpg';
 
-export const TEX = { grass, stone, water, cliff };
+export const TEX = { grass, stone, water, cliff, cloth, armor, skin };

@@ -1,6 +1,21 @@
 import * as THREE from 'three';
 import { TEAM_COLOR } from './data.js';
 import { HERO_ART, updateHeroVisual } from './heroArt.js';
+import { TEX } from './textures.js';
+
+// 角色材质贴图：镜像平铺避免接缝；缓存保证 10 个英雄共用同一份纹理
+const heroTexCache = new Map();
+function heroTex(src, rx = 1, ry = rx, aniso = 4) {
+  const key = `${src}|${rx}|${ry}`;
+  if (heroTexCache.has(key)) return heroTexCache.get(key);
+  const t = new THREE.TextureLoader().load(src);
+  t.wrapS = t.wrapT = THREE.MirroredRepeatWrapping;
+  t.repeat.set(rx, ry);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = aniso;
+  heroTexCache.set(key, t);
+  return t;
+}
 
 const mat = (color, opts = {}) => new THREE.MeshStandardMaterial({
   color, roughness: opts.rough ?? 0.62, metalness: opts.metal ?? 0.12,
@@ -35,6 +50,26 @@ function sph(r, m, x = 0, y = 0, z = 0, seg = 12) {
   return mesh;
 }
 
+// 百褶下摆：径向波浪起伏，越靠近腰部越平，避免纯圆锥的塑料感
+function pleatedSkirtGeo(topR, botR, h, pleats = 9, depth = 0.05) {
+  const geo = new THREE.CylinderGeometry(topR, botR, h, 48, 4, true);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const r = Math.hypot(x, z);
+    if (r < 1e-5) continue;
+    const a = Math.atan2(z, x);
+    const t = (y + h / 2) / h; // 0 = 裙摆，1 = 腰部
+    const wave = 1 + depth * (1 - t) * Math.cos(a * pleats);
+    pos.setX(i, x * wave);
+    pos.setZ(i, z * wave);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
 // ---------------- 武器 ----------------
 // 所有武器握把都位于原点，刃/杖身向 +Y 延伸，便于挂到任意手骨上
 function makeWeapon(type, color, accent, def = {}, hand = 1) {
@@ -53,7 +88,7 @@ function makeWeapon(type, color, accent, def = {}, hand = 1) {
   if (type === 'sword' || type === 'greatsword' || type === 'dagger') {
     const great = type === 'greatsword';
     const dagger = type === 'dagger';
-    const len = great ? 2.15 : dagger ? 0.95 : 1.75;
+    const len = great ? 2.15 : dagger ? 0.72 : 1.75;
     const w = great ? 0.17 : dagger ? 0.055 : 0.085;
     // 剑身：四棱锥柱，扁平化后形成中脊
     const blade = new THREE.Mesh(new THREE.CylinderGeometry(0.015, w, len, 4), steel);
@@ -351,9 +386,13 @@ function addHeroAccessories(id, ctx) {
       const hoodCap = sph(0.28, cloth, 0, 2.12, -0.02, 10);
       hoodCap.scale.set(1.03, 0.8, 1.03);
       head.add(hoodCap);
-      // 面罩
-      const mask = box(0.34, 0.16, 0.12, dark, 0, 1.99, 0.18);
-      body.add(mask);
+      // 面罩：贴合面部弧度的下半罩
+      const mask = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.236, 0.236, 0.13, 14, 1, true, -0.95, 1.9),
+        dark,
+      );
+      mask.position.set(0, -0.075, 0);
+      head.add(mask);
       // 围巾
       const scarf = planeCloth(0.26, 1.15, accent, 2, 7);
       scarf.mesh.position.set(0.1, 1.4, -0.28);
@@ -583,11 +622,14 @@ export function makeHeroModel(def) {
   const body = new THREE.Group();
   root.add(body);
 
-  const skin = mat(def.skin ?? 0xf0c8a8, { rough: 0.55 });
-  const cloth = mat(def.cloth, { rough: 0.72 });
-  const armor = mat(def.color, { rough: 0.4, metal: 0.45 });
+  const skin = new THREE.MeshStandardMaterial({ color: def.skin ?? 0xf0c8a8, roughness: 0.55, map: heroTex(TEX.skin, 1) });
+  const cloth = new THREE.MeshStandardMaterial({ color: def.cloth, roughness: 0.72, map: heroTex(TEX.cloth, 1.3) });
+  const armor = new THREE.MeshStandardMaterial({ color: def.color, roughness: 0.4, metalness: 0.45, map: heroTex(TEX.armor, 1.2) });
   const accentMat = new THREE.MeshStandardMaterial({
     color: def.accent, emissive: def.accent, emissiveIntensity: 0.9, roughness: 0.35, metalness: 0.3,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: def.accent, emissive: def.accent, emissiveIntensity: 0.28, roughness: 0.28, metalness: 0.6,
   });
   const hairMat = mat(def.hair ?? 0x1b1b22, { rough: 0.5 });
   const dark = mat(0x1e232c, { rough: 0.62, metal: 0.2 });
@@ -608,6 +650,8 @@ export function makeHeroModel(def) {
     knee.position.y = -0.5;
     knee.add(cyl(0.08, 0.07, 0.4, cloth, 6, 0, -0.2, 0));
     knee.add(box(0.16, 0.12, 0.3, armor, 0, -0.42, 0.06));
+    // 靴头包边
+    knee.add(box(0.14, 0.06, 0.16, armor, 0, -0.47, 0.2));
     // 护胫 / 绑腿
     if (bd.robe === 'armor' || bd.build === 'tank' || bd.build === 'guardian') {
       knee.add(box(0.18, 0.26, 0.18, armor, 0, -0.2, 0.02));
@@ -620,12 +664,16 @@ export function makeHeroModel(def) {
   // 下摆 / 战裙
   let skirt = null;
   if (bd.robe !== 'none') {
-    skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.3 * torsoW, robeR, robeLen, 14, 1, true), cloth);
+    const pleats = bd.robe === 'armor' ? 12 : 9;
+    const depth = bd.robe === 'armor' ? 0.032 : 0.058;
+    skirt = new THREE.Mesh(pleatedSkirtGeo(0.3 * torsoW, robeR, robeLen, pleats, depth), cloth);
     skirt.position.y = 0.15 + robeLen / 2;
     skirt.castShadow = true;
     body.add(skirt);
+    // 裙摆包边（随褶皱外扩，避免穿模）
+    const hemR = robeR * (1 + depth) + 0.012;
     const skirtGlow = new THREE.Mesh(
-      new THREE.CylinderGeometry(robeR + 0.01, robeR + 0.02, 0.05, 14, 1, true),
+      new THREE.CylinderGeometry(hemR, hemR + 0.02, 0.05, 48, 1, true),
       glowMat(def.accent, 0.42),
     );
     skirtGlow.position.y = 0.17;
@@ -634,7 +682,10 @@ export function makeHeroModel(def) {
 
   // 躯干
   body.add(cyl(0.24 * torsoW, 0.3 * torsoW, 0.72, cloth, 10, 0, 1.32, 0));
-  const chestMat = mat(new THREE.Color(def.color).multiplyScalar(0.62).getHex(), { rough: 0.45, metal: 0.5 });
+  const chestMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(def.color).multiplyScalar(0.62).getHex(),
+    roughness: 0.45, metalness: 0.5, map: heroTex(TEX.armor, 1.1),
+  });
   const chest = new THREE.Mesh(
     new THREE.CylinderGeometry(0.265 * torsoW, 0.3 * torsoW, 0.5, 16, 1, true, -1.15, 2.3),
     chestMat,
@@ -643,7 +694,7 @@ export function makeHeroModel(def) {
   chest.position.y = 1.5;
   chest.castShadow = true;
   body.add(chest);
-  const emblem = new THREE.Mesh(new THREE.CircleGeometry(0.1, 12), glowMat(def.accent, 0.9));
+  const emblem = new THREE.Mesh(new THREE.RingGeometry(0.052, 0.082, 18), glowMat(def.accent, 0.55));
   emblem.position.set(0, 1.55, 0.345);
   body.add(emblem);
   // 立领
@@ -651,19 +702,32 @@ export function makeHeroModel(def) {
   collar.rotation.x = Math.PI / 2;
   collar.position.y = 1.78;
   body.add(collar);
-  // 腰封
-  const belt = new THREE.Mesh(new THREE.TorusGeometry(0.3 * torsoW, 0.035, 4, 18), accentMat);
+  // 腰封 + 玉扣
+  const belt = new THREE.Mesh(new THREE.TorusGeometry(0.3 * torsoW, 0.035, 4, 18), trimMat);
   belt.name = 'belt';
   belt.rotation.x = Math.PI / 2;
   belt.position.y = 0.98;
   body.add(belt);
+  const buckle = new THREE.Mesh(new THREE.CircleGeometry(0.062, 16), trimMat);
+  buckle.position.set(0, 0.98, 0.33 * torsoW);
+  body.add(buckle);
+  // 腰封上方的一圈布腰
+  const sash = new THREE.Mesh(new THREE.CylinderGeometry(0.305 * torsoW, 0.315 * torsoW, 0.13, 14, 1, true), cloth);
+  sash.position.y = 0.93;
+  body.add(sash);
 
-  // 肩甲
+  // 肩甲（双层甲片，随 pad 加厚）
   for (const side of [-1, 1]) {
     const shoulderPad = sph(0.18 * pad, armor, side * 0.42 * torsoW, 1.68, 0, 10);
     shoulderPad.name = 'shoulderPad';
     shoulderPad.scale.set(1.08, 0.8 * Math.min(pad, 1.2), 1.02);
     body.add(shoulderPad);
+    if (pad > 0.9) {
+      const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.13 * pad, 0.24 * pad, 0.12, 10, 1, true), armor);
+      plate.position.set(side * 0.44 * torsoW, 1.56, 0);
+      plate.rotation.z = side * 0.26;
+      body.add(plate);
+    }
     if (pad > 1.05) {
       const spike = new THREE.Mesh(new THREE.ConeGeometry(0.08 * pad, 0.32 * pad, 5), accentMat);
       spike.position.set(side * 0.48 * torsoW, 1.86, 0);
@@ -677,7 +741,7 @@ export function makeHeroModel(def) {
   for (const side of [-1, 1]) {
     const shoulder = new THREE.Group();
     shoulder.position.set(side * 0.36 * torsoW, 1.62, 0);
-    shoulder.add(cyl(0.08, 0.075, 0.5, skin, 6, 0, -0.25, 0));
+    shoulder.add(cyl(0.09, 0.083, 0.5, skin, 6, 0, -0.25, 0));
     // 宽袖（墨客/羽仙）
     if (bd.build === 'scholar' || bd.build === 'dancer' || bd.build === 'mage') {
       const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.2, 0.58, 8, 1, true), cloth);
@@ -687,7 +751,12 @@ export function makeHeroModel(def) {
     }
     const fore = new THREE.Group();
     fore.position.y = -0.5;
-    fore.add(cyl(0.075, 0.065, 0.42, skin, 6, 0, -0.21, 0));
+    fore.add(cyl(0.085, 0.072, 0.42, skin, 6, 0, -0.21, 0));
+    if (bd.build !== 'mage' && bd.build !== 'scholar' && bd.build !== 'dancer') {
+      const bracer = new THREE.Mesh(new THREE.CylinderGeometry(0.098, 0.086, 0.26, 8, 1, true), armor);
+      bracer.position.y = -0.24;
+      fore.add(bracer);
+    }
     fore.add(box(0.15, 0.16, 0.17, armor, 0, -0.44, 0));
     const hand = new THREE.Group();
     hand.position.y = -0.46;
@@ -706,9 +775,24 @@ export function makeHeroModel(def) {
   head.add(hair);
   const knot = sph(0.1, hairMat, 0, 0.22, -0.1, 8);
   head.add(knot);
-  const eyes = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.05), new THREE.MeshBasicMaterial({ color: 0x101018 }));
-  eyes.position.set(0, 0.02, 0.238);
-  head.add(eyes);
+  // 眉眼：双眼 + 细眉，替代整条色带，面部更耐看
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0x14141c });
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.PlaneGeometry(0.062, 0.03), eyeMat);
+    eye.position.set(side * 0.078, 0.015, 0.225);
+    head.add(eye);
+    const brow = new THREE.Mesh(new THREE.PlaneGeometry(0.085, 0.014), new THREE.MeshBasicMaterial({ color: 0x2a2020 }));
+    brow.position.set(side * 0.078, 0.072, 0.222);
+    brow.rotation.z = side * 0.12;
+    head.add(brow);
+  }
+  // 鼻梁与唇线：极简点缀，避免五官空白
+  const nose = sph(0.032, skin, 0, -0.03, 0.222, 8);
+  nose.scale.set(0.8, 1, 0.55);
+  head.add(nose);
+  const mouth = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.012), new THREE.MeshBasicMaterial({ color: 0x8a4a4a }));
+  mouth.position.set(0, -0.115, 0.222);
+  head.add(mouth);
   // 背后的长发
   const longHair = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.1, 0.7, 8, 1, true), hairMat);
   longHair.position.set(0, -0.25, -0.14);
@@ -736,7 +820,7 @@ export function makeHeroModel(def) {
     }
     const capeMat = new THREE.MeshStandardMaterial({
       color: def.color, roughness: 0.8, side: THREE.DoubleSide,
-      emissive: def.color, emissiveIntensity: 0.12,
+      emissive: def.color, emissiveIntensity: 0.12, map: heroTex(TEX.cloth, 1.2),
     });
     cape = new THREE.Mesh(capeGeo, capeMat);
     cape.position.set(0, 1.0, -0.26);
