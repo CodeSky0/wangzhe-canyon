@@ -74,9 +74,15 @@ function pleatedSkirtGeo(topR, botR, h, pleats = 9, depth = 0.05) {
 // 所有武器握把都位于原点，刃/杖身向 +Y 延伸，便于挂到任意手骨上
 function makeWeapon(type, color, accent, def = {}, hand = 1) {
   const g = new THREE.Group();
-  const steel = mat(0xdfe8f0, { rough: 0.3, metal: 0.35 });
-  const dark = mat(0x242a36, { rough: 0.48, metal: 0.55 });
-  const wood = mat(0x6b4a2e, { rough: 0.62 });
+  const steel = new THREE.MeshStandardMaterial({
+    color: 0xdfe8f0, roughness: 0.3, metalness: 0.35, map: heroTex(TEX.steel, 1, 2),
+  });
+  const dark = new THREE.MeshStandardMaterial({
+    color: 0x242a36, roughness: 0.48, metalness: 0.55, map: heroTex(TEX.armor, 1),
+  });
+  const wood = new THREE.MeshStandardMaterial({
+    color: 0x8a6038, roughness: 0.62, map: heroTex(TEX.wood, 1, 2),
+  });
   const glow = glowMat(color, 0.9);
   const accentGlow = new THREE.MeshStandardMaterial({
     color: accent, emissive: accent, emissiveIntensity: 1.8, roughness: 0.3,
@@ -126,7 +132,7 @@ function makeWeapon(type, color, accent, def = {}, hand = 1) {
   } else if (type === 'staff' || type === 'brush') {
     const brush = type === 'brush';
     const shaftLen = brush ? 1.55 : 2.15;
-    g.add(cyl(0.048, 0.068, shaftLen, brush ? wood : mat(0x3a414f, { rough: 0.45, metal: 0.35 }), 6, 0, shaftLen * 0.35, 0));
+    g.add(cyl(0.048, 0.068, shaftLen, brush ? wood : new THREE.MeshStandardMaterial({ color: 0x3a414f, roughness: 0.45, metalness: 0.35, map: heroTex(TEX.armor, 1) }), 6, 0, shaftLen * 0.35, 0));
     // 握把缠绳
     for (let i = 0; i < 3; i++) {
       const wrap = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.012, 4, 12), accentGlow);
@@ -169,7 +175,10 @@ function makeWeapon(type, color, accent, def = {}, hand = 1) {
     }
   } else if (type === 'bow') {
     const sx = hand === 0 ? -1 : 1;
-    const limbMat = mat(def.color ? new THREE.Color(def.color).multiplyScalar(0.5).getHex() : 0x6b4a2e, { rough: 0.48 });
+    const limbMat = new THREE.MeshStandardMaterial({
+      color: def.color ? new THREE.Color(def.color).multiplyScalar(0.5).getHex() : 0x6b4a2e,
+      roughness: 0.48, map: heroTex(TEX.wood, 1, 1),
+    });
     // 上下弓臂：两段式反曲弓，形成明显 D 形轮廓
     for (const side of [-1, 1]) {
       const l1 = box(0.09, 0.72, 0.09, limbMat, 0.22 * sx, side * 0.35, 0);
@@ -631,6 +640,10 @@ export function makeHeroModel(def) {
   const trimMat = new THREE.MeshStandardMaterial({
     color: def.accent, emissive: def.accent, emissiveIntensity: 0.28, roughness: 0.28, metalness: 0.6,
   });
+  const jadeMat = new THREE.MeshStandardMaterial({
+    color: 0xcbe9d4, emissive: 0x3f8f68, emissiveIntensity: 0.12, roughness: 0.22, metalness: 0.1,
+    map: heroTex(TEX.jade, 1),
+  });
   const hairMat = mat(def.hair ?? 0x1b1b22, { rough: 0.5 });
   const dark = mat(0x1e232c, { rough: 0.62, metal: 0.2 });
   const s = (def.scale ?? 1) * 1.3;
@@ -708,9 +721,12 @@ export function makeHeroModel(def) {
   belt.rotation.x = Math.PI / 2;
   belt.position.y = 0.98;
   body.add(belt);
-  const buckle = new THREE.Mesh(new THREE.CircleGeometry(0.062, 16), trimMat);
-  buckle.position.set(0, 0.98, 0.33 * torsoW);
+  const buckle = new THREE.Mesh(new THREE.CircleGeometry(0.072, 20), jadeMat);
+  buckle.position.set(0, 0.99, 0.372 * torsoW);
   body.add(buckle);
+  const buckleRim = new THREE.Mesh(new THREE.TorusGeometry(0.082, 0.011, 4, 20), trimMat);
+  buckleRim.position.set(0, 0.99, 0.373 * torsoW);
+  body.add(buckleRim);
   // 腰封上方的一圈布腰
   const sash = new THREE.Mesh(new THREE.CylinderGeometry(0.305 * torsoW, 0.315 * torsoW, 0.13, 14, 1, true), cloth);
   sash.position.y = 0.93;
@@ -744,9 +760,9 @@ export function makeHeroModel(def) {
     shoulder.add(cyl(0.09, 0.083, 0.5, skin, 6, 0, -0.25, 0));
     // 宽袖（墨客/羽仙）
     if (bd.build === 'scholar' || bd.build === 'dancer' || bd.build === 'mage') {
-      const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.2, 0.58, 8, 1, true), cloth);
+      const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.2, 0.6, 8, 1, true), cloth);
       sleeve.name = 'sleeve';
-      sleeve.position.y = -0.3;
+      sleeve.position.y = -0.26;
       shoulder.add(sleeve);
     }
     const fore = new THREE.Group();
@@ -909,8 +925,8 @@ export function makeMinionModel(team, type) {
   const body = new THREE.Group();
   root.add(body);
   const tc = TEAM_COLOR[team];
-  const cloth = mat(tc, { rough: 0.8 });
-  const metal = mat(0x8a93a0, { rough: 0.45, metal: 0.6 });
+  const cloth = new THREE.MeshStandardMaterial({ color: tc, roughness: 0.8, map: heroTex(TEX.cloth, 1.2) });
+  const metal = new THREE.MeshStandardMaterial({ color: 0x8a93a0, roughness: 0.45, metalness: 0.6, map: heroTex(TEX.armor, 1.1) });
   const dark = mat(0x2a2a30, { rough: 0.8 });
   const skin = mat(0xd8b090, { rough: 0.7 });
   const glow = glowMat(tc, 0.7);
@@ -972,9 +988,9 @@ export function makeMinionModel(team, type) {
 export function makeTowerModel(team, tier = 0) {
   const root = new THREE.Group();
   const tc = TEAM_COLOR[team];
-  const stone = mat(0xa6b2a8, { rough: 0.88 });
-  const dark = mat(0x4a5650, { rough: 0.9 });
-  const gold = mat(0xc8a45a, { rough: 0.35, metal: 0.7 });
+  const stone = new THREE.MeshStandardMaterial({ color: 0xa6b2a8, roughness: 0.88, map: heroTex(TEX.stonecarve, 2.2, 1.4) });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x4a5650, roughness: 0.9, map: heroTex(TEX.stonecarve, 1.6, 1) });
+  const gold = new THREE.MeshStandardMaterial({ color: 0xffe1a0, roughness: 0.32, metalness: 0.7, map: heroTex(TEX.gold, 2, 1) });
   const glow = new THREE.MeshStandardMaterial({ color: tc, emissive: tc, emissiveIntensity: 1.5, roughness: 0.3 });
 
   const base = cyl(2.0, 2.5, 1.2, stone, 8, 0, 0.6, 0);
@@ -1021,8 +1037,8 @@ export function makeTowerModel(team, tier = 0) {
 export function makeCrystalModel(team) {
   const root = new THREE.Group();
   const tc = TEAM_COLOR[team];
-  const stone = mat(0x8d9a92, { rough: 0.85 });
-  const gold = mat(0xd8b46a, { rough: 0.3, metal: 0.75 });
+  const stone = new THREE.MeshStandardMaterial({ color: 0x8d9a92, roughness: 0.85, map: heroTex(TEX.stonecarve, 2, 1) });
+  const gold = new THREE.MeshStandardMaterial({ color: 0xffe1a0, roughness: 0.3, metalness: 0.75, map: heroTex(TEX.gold, 1.8, 1) });
   const gemColor = new THREE.Color(tc).multiplyScalar(0.5);
   const crystalMat = new THREE.MeshStandardMaterial({
     color: gemColor, emissive: tc, emissiveIntensity: 0.7, roughness: 0.18, metalness: 0.2,
@@ -1096,7 +1112,9 @@ export function makeMonsterModel(kind) {
     tail.rotation.x = -0.9;
     body.add(tail);
   } else if (kind === 'golem' || kind === 'boar' || kind === 'boss') {
-    const rock = mat(kind === 'boar' ? 0x8a5a3a : 0x6b7a6a, { rough: 0.95, flat: true });
+    const rock = kind === 'boar'
+      ? mat(0x8a5a3a, { rough: 0.95, flat: true })
+      : new THREE.MeshStandardMaterial({ color: 0x6b7a6a, roughness: 0.95, flatShading: true, map: heroTex(TEX.stonecarve, 1.6) });
     const big = kind === 'boss';
     const scale = kind === 'golem' ? 1.3 : kind === 'boar' ? 0.95 : 2.4;
     body.scale.setScalar(scale);

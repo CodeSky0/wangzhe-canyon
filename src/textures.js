@@ -6,5 +6,10 @@ import cliff from '../assets/tex/cliff_512.jpg';
 import cloth from '../assets/tex/cloth_512.jpg';
 import armor from '../assets/tex/armor_512.jpg';
 import skin from '../assets/tex/skin_512.jpg';
+import gold from '../assets/tex/gold_512.jpg';
+import jade from '../assets/tex/jade_512.jpg';
+import stonecarve from '../assets/tex/stonecarve_512.jpg';
+import steel from '../assets/tex/steel_512.jpg';
+import wood from '../assets/tex/wood_512.jpg';
 
-export const TEX = { grass, stone, water, cliff, cloth, armor, skin };
+export const TEX = { grass, stone, water, cliff, cloth, armor, skin, gold, jade, stonecarve, steel, wood };
