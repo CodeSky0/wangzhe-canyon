@@ -4,6 +4,7 @@ import {
   nearestEnemy, nearestAlly, unitDistance, isHiddenFrom, isStunned, moveSpeedOf,
 } from './units.js';
 import { castSkill, skillReady } from './skills.js';
+import { WINPROB_W } from './winprobModel.js';
 
 const dist = (a, b) => Math.hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z);
 
@@ -722,6 +723,8 @@ const T3 = {
   siegeAdvRatio: 1.05,   // 无兵线时推水晶所需的战力比
   ultFinishMul: 1.15,    // 大招斩杀预估倍率门槛
   focusCarry: 22,        // 集火脆皮 carry 的评分加成
+  useWPEngage: 0,        // 0=关 1=开：用线性胜率打分器辅助开团决策（A/B 实验）
+  wpEngageK: 1.2,        // 胜率偏置强度
   // 分角色参数覆盖（未覆盖的键回落到上面的全局值）。让射手/法师更保守，刺客/坦克更敢进。
   role: {
     射手: { retreatHp: 0.32, engageHp: 0.5, kiteKeep: 0.9, diveHp: 0.5 },
@@ -745,6 +748,23 @@ export function aiTuneV3() {
 function tv(u, key) {
   const r = T3.role && T3.role[u.role];
   return r && r[key] != null ? r[key] : T3[key];
+}
+
+// 线性胜率打分器：团队当前预测胜率（权重来自 src/winprobModel.js，供开团决策 A/B 实验）
+function teamWinProb(team) {
+  if (!WINPROB_W || WINPROB_W.length !== 6) return 0.5;
+  const opp = 1 - team;
+  let lvl = 0, hp = 0, alive = 0, olvl = 0, ohp = 0, oalive = 0;
+  for (const h of S.heroes) {
+    if (h.team === team) { lvl += h.level; if (h.alive) { alive++; hp += h.hp / h.maxHp; } }
+    else if (h.team === opp) { olvl += h.level; if (h.alive) { oalive++; ohp += h.hp / h.maxHp; } }
+  }
+  const towersAdv = (S.towersDown[opp] || 0) - (S.towersDown[team] || 0);
+  const killAdv = (S.kills[team] || 0) - (S.kills[opp] || 0);
+  const f = [1, (lvl - olvl) / 10, killAdv / 5, towersAdv / 3, (hp - ohp) / 5, alive - oalive];
+  let z = 0;
+  for (let i = 0; i < 6; i++) z += WINPROB_W[i] * f[i];
+  return 1 / (1 + Math.exp(-z));
 }
 
 // ---------- v3 辅助 ----------
@@ -977,8 +997,11 @@ function updateHeroAIv3(u, dt) {
   const engageHeroes = heroEnemiesNear(u.pos, u.team, engageR);
   if (!lapse && engageHeroes.length) {
     const focus = bestEnemyHero(u, engageR);
-    const outnumbered = ratio < outnumRatio;
-    const favorable = ratio >= advRatio;
+    // 打分器辅助：领先更敢开团、落后更谨慎（A/B 开关 T3.useWPEngage）
+    let wpBias = 0;
+    if (T3.useWPEngage) wpBias = (teamWinProb(u.team) - 0.5) * (T3.wpEngageK || 1.2);
+    const outnumbered = ratio < (outnumRatio + Math.max(0, -wpBias));
+    const favorable = ratio >= (advRatio - wpBias);
     const canKill = focus && focus.hp / focus.maxHp < 0.32 && myHp > engageHp;
 
     // 可斩杀：果断追击（execMove 会自动规避塔与危险区）
