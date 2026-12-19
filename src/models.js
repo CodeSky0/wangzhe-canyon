@@ -320,10 +320,47 @@ function addHeroAccessories(id, ctx) {
         extras.capeTails = extras.capeTails || [];
         extras.capeTails.push(tail);
       }
-      // 右肩甲加一层
-      const pauldron = sph(0.24, armor, 0.44, 1.7, 0, 10);
+      // 右肩甲：外层甲片 + 金属包边，强化长风的单侧武将剪影
+      const pauldron = sph(0.24, armor, 0.44, 1.7, 0, 12);
       pauldron.scale.set(1.3, 0.9, 1.15);
       body.add(pauldron);
+      const trimGold = new THREE.MeshStandardMaterial({
+        color: 0xc9a86b, roughness: 0.34, metalness: 0.72,
+      });
+      const shoulderRim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.205, 0.022, 5, 24), trimGold,
+      );
+      shoulderRim.position.set(0.44, 1.7, 0.035);
+      shoulderRim.scale.set(1.22, 0.82, 0.7);
+      body.add(shoulderRim);
+      // 胸前叠片：略微隆起的护心镜，避免胸甲像单一圆柱
+      const chestGuard = sph(0.22, armor, 0, 1.52, 0.275, 12);
+      chestGuard.scale.set(1.08, 0.82, 0.34);
+      body.add(chestGuard);
+      const chestRim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.17, 0.014, 4, 24), trimGold,
+      );
+      chestRim.position.set(0, 1.52, 0.352);
+      body.add(chestRim);
+      const crest = new THREE.Mesh(new THREE.OctahedronGeometry(0.065, 0), accentMat);
+      crest.position.set(0, 1.53, 0.37);
+      crest.rotation.z = Math.PI / 4;
+      body.add(crest);
+      // 腰侧短甲片，与分叉战袍形成清晰的层次
+      for (const side of [-1, 1]) {
+        const tasset = new THREE.Mesh(
+          new THREE.BoxGeometry(0.19, 0.28, 0.055), armor,
+        );
+        tasset.position.set(side * 0.24, 0.79, 0.19);
+        tasset.rotation.z = side * -0.12;
+        body.add(tasset);
+        const tassetRim = new THREE.Mesh(
+          new THREE.BoxGeometry(0.2, 0.025, 0.065), trimGold,
+        );
+        tassetRim.position.set(side * 0.24, 0.65, 0.2);
+        tassetRim.rotation.z = side * -0.12;
+        body.add(tassetRim);
+      }
       break;
     }
     case 'xuanji': {
