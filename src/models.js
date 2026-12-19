@@ -822,6 +822,7 @@ export function makeHeroModel(def) {
   // 头 + 发
   const head = new THREE.Group();
   head.position.y = 2.06;
+  head.scale.setScalar(bd.headScale ?? 1);
   head.add(sph(0.235, skin, 0, 0, 0, 14));
   const hair = sph(0.255, hairMat, 0, 0.055, -0.07, 12);
   hair.scale.set(1.02, 0.94, 0.92);
