@@ -116,7 +116,7 @@ export async function playGame(opts = {}) {
   }
 }
 
-async function _playGame({ seed = 1, blueVer = 1, redVer = 1, maxTime = MAX_GAME_TIME, trace = false, collect = false } = {}) {
+async function _playGame({ seed = 1, blueVer = 1, redVer = 1, maxTime = MAX_GAME_TIME, trace = false, collect = false, collectLocal = false } = {}) {
   const E = await getEngine();
   const { S, HEROES, spawnCrystal, spawnTower, spawnHero, spawnCamp, spawnBoss } = E;
   const { assignLane } = E;
@@ -164,6 +164,7 @@ async function _playGame({ seed = 1, blueVer = 1, redVer = 1, maxTime = MAX_GAME
   const stats = { killsByVer: { 1: 0, 2: 0 }, towersByVer: { 1: 0, 2: 0 }, time: 0 };
   let winner = null; // 0 蓝胜 / 1 红胜 / null 超时
   const samples = []; let lastSample = -1e9;
+  const localPending = []; const localSamples = []; let localTimer = 0;
 
   let steps = Math.floor(maxTime / DT);
   let traceTimer = 0;
@@ -189,6 +190,11 @@ async function _playGame({ seed = 1, blueVer = 1, redVer = 1, maxTime = MAX_GAME
     if (collect && S.time - lastSample >= 2) {
       lastSample = S.time;
       samples.push({ f0: featVec(S, 0), f1: featVec(S, 1) });
+    }
+    if (collectLocal) {
+      localTimer -= dt;
+      if (localTimer <= 0) { localTimer = 1.5; sampleLocal(S, localPending); }
+      resolveLocal(S, localPending, localSamples);
     }
 
     if (trace) {
@@ -231,10 +237,10 @@ async function _playGame({ seed = 1, blueVer = 1, redVer = 1, maxTime = MAX_GAME
     blueTowers: S.towersDown[1], redTowers: S.towersDown[0],
     duration: stats.time,
     samples: collect ? samples : undefined,
+    localSamples: collectLocal ? localSamples : undefined,
   };
 }
 
-// 团队状态特征（供线性胜率打分器）：[bias, 等级差, 击杀差, 塔差, 血量差, 存活人数差]
 function featVec(S, team) {
   const opp = 1 - team;
   let lvl = 0, hp = 0, alive = 0, olvl = 0, ohp = 0, oalive = 0;
@@ -245,6 +251,55 @@ function featVec(S, team) {
   const towersAdv = (S.towersDown[opp] || 0) - (S.towersDown[team] || 0);
   const killAdv = (S.kills[team] || 0) - (S.kills[opp] || 0);
   return [1, (lvl - olvl) / 10, killAdv / 5, towersAdv / 3, (hp - ohp) / 5, alive - oalive];
+}
+
+// 局部交战采样：每个英雄，半径内存在敌人时记录局部特征/单位集合/初始血量差
+function sampleLocal(S, pend) {
+  const R = 10;
+  for (const u of S.heroes) {
+    if (!u.alive) continue;
+    const enemies = S.heroes.filter((h) => h.alive && h.team !== u.team
+      && Math.hypot(h.pos.x - u.pos.x, h.pos.z - u.pos.z) <= R);
+    if (!enemies.length) continue;
+    const allies = S.heroes.filter((h) => h.alive && h.team === u.team
+      && Math.hypot(h.pos.x - u.pos.x, h.pos.z - u.pos.z) <= R);
+    const ah = allies.reduce((s, h) => s + h.hp / h.maxHp, 0);
+    const eh = enemies.reduce((s, h) => s + h.hp / h.maxHp, 0);
+    const adps = allies.reduce((s, h) => s + (h.ad || 0) * (h.atkSpeed || 1), 0);
+    const edps = enemies.reduce((s, h) => s + (h.ad || 0) * (h.atkSpeed || 1), 0);
+    const eLvl = enemies.reduce((s, h) => s + h.level, 0) / enemies.length;
+    let underTower = 0;
+    for (const s of S.structures) {
+      if (!s.alive || s.kind !== 'tower' || s.team === u.team) continue;
+      if (Math.hypot(s.pos.x - u.pos.x, s.pos.z - u.pos.z) < s.range + 1.5) {
+        const cov = S.minions.some((m) => m.alive && m.team === u.team
+          && Math.hypot(m.pos.x - s.pos.x, m.pos.z - s.pos.z) < s.range + 1);
+        if (!cov) underTower = 1;
+      }
+    }
+    const dpsRatio = Math.max(-1, Math.min(1, adps / (edps + 1) - 1));
+    const x = [1, u.hp / u.maxHp - 0.5, ah - eh, (allies.length - enemies.length) / 3,
+      dpsRatio, underTower, (u.level - eLvl) / 5];
+    pend.push({ allyIds: allies.map((h) => h.id), enemyIds: enemies.map((h) => h.id),
+      x, ref: ah - eh, due: S.time + 6 });
+  }
+}
+
+// 到期样本：用同一批单位 6 秒后的血量差变化，作为「这波局部对峙是否赚」的标签
+function resolveLocal(S, pend, out) {
+  if (!pend.length) return;
+  const map = new Map(S.heroes.map((h) => [h.id, h]));
+  const hpOf = (ids) => ids.reduce((s, id) => {
+    const h = map.get(id);
+    return s + (h && h.alive ? h.hp / h.maxHp : 0);
+  }, 0);
+  for (let i = pend.length - 1; i >= 0; i--) {
+    const p = pend[i];
+    if (S.time < p.due) continue;
+    const delta = hpOf(p.allyIds) - hpOf(p.enemyIds);
+    out.push({ x: p.x, y: delta > p.ref ? 1 : 0 });
+    pend.splice(i, 1);
+  }
 }
 
 function spawnWaveSim(S, E) {

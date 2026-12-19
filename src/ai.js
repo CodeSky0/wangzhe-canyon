@@ -5,6 +5,7 @@ import {
 } from './units.js';
 import { castSkill, skillReady } from './skills.js';
 import { WINPROB_W } from './winprobModel.js';
+import { LOCALVAL_W } from './localValueModel.js';
 
 const dist = (a, b) => Math.hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z);
 
@@ -725,6 +726,8 @@ const T3 = {
   focusCarry: 22,        // 集火脆皮 carry 的评分加成
   useWPEngage: 0,        // 0=关 1=开：用线性胜率打分器辅助开团决策（A/B 实验）
   wpEngageK: 1.2,        // 胜率偏置强度
+  useLocalModel: 0,      // 0=关 1=开：用局部交战价值模型辅助开团（A/B 实验）
+  localK: 1.2,           // 局部价值偏置强度
   // 分角色参数覆盖（未覆盖的键回落到上面的全局值）。让射手/法师更保守，刺客/坦克更敢进。
   role: {
     射手: { retreatHp: 0.32, engageHp: 0.5, kiteKeep: 0.9, diveHp: 0.5 },
@@ -764,6 +767,34 @@ function teamWinProb(team) {
   const f = [1, (lvl - olvl) / 10, killAdv / 5, towersAdv / 3, (hp - ohp) / 5, alive - oalive];
   let z = 0;
   for (let i = 0; i < 6; i++) z += WINPROB_W[i] * f[i];
+  return 1 / (1 + Math.exp(-z));
+}
+
+// 局部交战价值模型：用英雄周围 R 内敌我态势预测「这波对峙是否赚」（权重来自 src/localValueModel.js）
+function localValue(u) {
+  if (!LOCALVAL_W || LOCALVAL_W.length !== 7) return 0.5;
+  const R = 10;
+  const enemies = S.heroes.filter((h) => h.alive && h.team !== u.team && unitDistance(u, h) <= R);
+  if (!enemies.length) return 0.5;
+  const allies = S.heroes.filter((h) => h.alive && h.team === u.team && unitDistance(u, h) <= R);
+  const ah = allies.reduce((s, h) => s + h.hp / h.maxHp, 0);
+  const eh = enemies.reduce((s, h) => s + h.hp / h.maxHp, 0);
+  const adps = allies.reduce((s, h) => s + (h.ad || 0) * (h.atkSpeed || 1), 0);
+  const edps = enemies.reduce((s, h) => s + (h.ad || 0) * (h.atkSpeed || 1), 0);
+  const eLvl = enemies.reduce((s, h) => s + h.level, 0) / enemies.length;
+  let underTower = 0;
+  for (const s of S.structures) {
+    if (!s.alive || s.kind !== 'tower' || s.team === u.team) continue;
+    if (unitDistance(u, s) < s.range + 1.5) {
+      const cov = S.minions.some((m) => m.alive && m.team === u.team && unitDistance(m, s) < s.range + 1);
+      if (!cov) underTower = 1;
+    }
+  }
+  const dpsRatio = Math.max(-1, Math.min(1, adps / (edps + 1) - 1));
+  const f = [1, u.hp / u.maxHp - 0.5, ah - eh, (allies.length - enemies.length) / 3,
+    dpsRatio, underTower, (u.level - eLvl) / 5];
+  let z = 0;
+  for (let i = 0; i < 7; i++) z += LOCALVAL_W[i] * f[i];
   return 1 / (1 + Math.exp(-z));
 }
 
@@ -1000,6 +1031,7 @@ function updateHeroAIv3(u, dt) {
     // 打分器辅助：领先更敢开团、落后更谨慎（A/B 开关 T3.useWPEngage）
     let wpBias = 0;
     if (T3.useWPEngage) wpBias = (teamWinProb(u.team) - 0.5) * (T3.wpEngageK || 1.2);
+    else if (T3.useLocalModel) wpBias = (localValue(u) - 0.5) * (T3.localK || 1.2);
     const outnumbered = ratio < (outnumRatio + Math.max(0, -wpBias));
     const favorable = ratio >= (advRatio - wpBias);
     const canKill = focus && focus.hp / focus.maxHp < 0.32 && myHp > engageHp;
@@ -1011,7 +1043,7 @@ function updateHeroAIv3(u, dt) {
     if (!outnumbered && (favorable || myHp > 0.62)) { engage(u, focus); return; }
 
     // 劣势：远程血够则边退边消耗，近战则撤回队友/塔下
-    if (ranged && myHp > tv(u, 'pokeHp') && !outnumbered) {
+    if (ranged && myHp > tv(u, 'pokeHp') && !outnumbered && focus) {
       u.aiTarget = focus; u.dest = null; u.aiState = 'poke';
       tryCast(u, focus);
       execMove(u);
