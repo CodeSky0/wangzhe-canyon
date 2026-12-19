@@ -26,8 +26,9 @@ const TAU = Math.PI * 2;
 export const HERO_ART = {
   changfeng: {
     model: {
-      weaponHand: 1, build: 'warrior', robe: 'split', robeLen: 0.95, robeR: 0.62,
-      torsoW: 0.98, pad: 1.18, headgear: 'headband', tassel: true, weaponPose: [0.3, 0, -0.45],
+      weaponHand: 1, build: 'warrior', robe: 'split', robeLen: 0.78, robeR: 0.56,
+      torsoW: 0.96, pad: 0.88, headScale: 1.18, headgear: 'headband', tassel: true,
+      weaponScale: 0.96, weaponPose: [0.3, 0, -0.45],
     },
     stance: { armL: [0.25, 0, -0.16], armR: [0.0, 0, 0.22], foreL: [-0.55, 0, 0], foreR: [-0.18, 0, 0] },
     gait: { stride: 0.86, bounce: 0.075, lean: 0.17, armSwing: 0.5, phase: 10.6 },
