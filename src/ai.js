@@ -728,6 +728,8 @@ const T3 = {
   wpEngageK: 1.2,        // 胜率偏置强度
   useLocalModel: 0,      // 0=关 1=开：用局部交战价值模型辅助开团（A/B 实验）
   localK: 1.2,           // 局部价值偏置强度
+  useForecast: 0,        // 0=关 1=开：用局部前瞻战斗评估(教师)辅助开团（A/B 实验）
+  forecastK: 1.2,        // 前瞻价值偏置强度
   // 分角色参数覆盖（未覆盖的键回落到上面的全局值）。让射手/法师更保守，刺客/坦克更敢进。
   role: {
     射手: { retreatHp: 0.32, engageHp: 0.5, kiteKeep: 0.9, diveHp: 0.5 },
@@ -940,6 +942,47 @@ function engage(u, target) {
 }
 
 // ---------- v3 主循环 ----------
+// 局部前瞻战斗评估（教师）：用真实伤害/护甲/攻速把当前局部混战前推约 2 秒，估计我方换血优劣(0..1)
+function forecastValue(u) {
+  const R = 12, DT = 0.1, STEPS = 20;
+  const P = [];
+  for (const h of S.heroes) {
+    if (!h.alive) continue;
+    if (Math.abs(h.pos.x - u.pos.x) > R || Math.abs(h.pos.z - u.pos.z) > R) continue;
+    P.push({ side: h.team === u.team ? 0 : 1, hp: h.hp, maxHp: h.maxHp, ad: h.ad || 60,
+      aspd: h.atkSpeed || 1, armor: h.armor || 30, cd: 0.3, dead: false, x: h.pos.x, z: h.pos.z, tower: false });
+  }
+  if (!P.some((p) => p.side === 1)) return 0.5;
+  for (const s of S.structures) {
+    if (!s.alive || s.kind !== 'tower') continue;
+    if (Math.abs(s.pos.x - u.pos.x) > R + 2 || Math.abs(s.pos.z - u.pos.z) > R + 2) continue;
+    P.push({ side: s.team === u.team ? 0 : 1, hp: s.hp, maxHp: s.maxHp, ad: s.ad,
+      aspd: s.atkSpeed || 0.95, armor: s.armor || 40, cd: 0.5, dead: false, x: s.pos.x, z: s.pos.z, tower: true });
+  }
+  const initAlly = P.filter((p) => p.side === 0 && !p.tower).reduce((s, p) => s + p.hp / p.maxHp, 0) || 1;
+  for (let st = 0; st < STEPS; st++) {
+    for (const a of P) {
+      if (a.dead) continue;
+      a.cd -= DT;
+      if (a.cd > 0) continue;
+      a.cd = 1 / Math.max(0.2, a.aspd);
+      let tgt = null, bd = 1e9;
+      for (const b of P) {
+        if (b.dead || b.side === a.side) continue;
+        const d = Math.hypot(a.x - b.x, a.z - b.z);
+        if (d < bd) { bd = d; tgt = b; }
+      }
+      if (!tgt) break;
+      tgt.hp -= a.ad * 100 / (100 + tgt.armor * 1.55);
+      if (tgt.hp <= 0) { tgt.hp = 0; tgt.dead = true; }
+    }
+  }
+  const hpOf = (side) => P.filter((p) => p.side === side && !p.tower).reduce((s, p) => s + p.hp / p.maxHp, 0);
+  const deadOf = (side) => P.filter((p) => p.side === side && !p.tower && p.dead).length;
+  const val = (hpOf(0) - hpOf(1)) / initAlly + 0.6 * (deadOf(1) - deadOf(0));
+  return 1 / (1 + Math.exp(-val * 1.5));
+}
+
 function updateHeroAIv3(u, dt) {
   if (!u.alive || u.isPlayer) return;
   u.aiCastCd = Math.max(0, (u.aiCastCd || 0) - dt);
@@ -1032,6 +1075,7 @@ function updateHeroAIv3(u, dt) {
     let wpBias = 0;
     if (T3.useWPEngage) wpBias = (teamWinProb(u.team) - 0.5) * (T3.wpEngageK || 1.2);
     else if (T3.useLocalModel) wpBias = (localValue(u) - 0.5) * (T3.localK || 1.2);
+    else if (T3.useForecast) wpBias = (forecastValue(u) - 0.5) * (T3.forecastK || 1.2);
     const outnumbered = ratio < (outnumRatio + Math.max(0, -wpBias));
     const favorable = ratio >= (advRatio - wpBias);
     const canKill = focus && focus.hp / focus.maxHp < 0.32 && myHp > engageHp;
